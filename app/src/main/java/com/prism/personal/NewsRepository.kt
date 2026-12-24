@@ -84,6 +84,7 @@ internal object NewsRepository {
         val array = JSONArray(prefs(context).getString(CACHE_KEY, "[]") ?: "[]")
         (0 until array.length()).mapNotNull { i -> runCatching { NewsStory.fromJson(array.getJSONObject(i)) }.getOrNull() }
             .filter { it.isFresh() }
+            .map { story -> if (isBadImage(story.image)) story.copy(image = null) else story }
             .distinctBy { "${it.category.lowercase(Locale.ROOT)}|${it.key}" }
             .sortedByDescending { it.publishedAt ?: 0L }.take(400)
     }.getOrDefault(emptyList())

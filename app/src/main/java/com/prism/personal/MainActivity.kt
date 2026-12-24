@@ -64,7 +64,7 @@ import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
 import coil.request.CachePolicy
 import coil.request.ImageRequest
-import coil.request.Headers
+import okhttp3.Headers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -458,7 +458,7 @@ private fun DiscoverView(
         ImageRequest.Builder(context)
             .data(story.image)
             .size(1440, 1920)
-            .httpHeaders(
+            .headers(
                 Headers.Builder()
                     .add("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36 ECHO/1.0")
                     .add("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
