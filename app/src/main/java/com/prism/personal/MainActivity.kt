@@ -50,11 +50,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -454,6 +457,13 @@ private fun DiscoverView(
     var dx by remember(story.feedId()) { mutableFloatStateOf(0f) }
     var dy by remember(story.feedId()) { mutableFloatStateOf(0f) }
     val context = LocalContext.current
+    val headlineShadow = TextStyle(
+        shadow = Shadow(
+            color = Color.Black.copy(alpha = 0.88f),
+            offset = Offset(0f, 2f),
+            blurRadius = 8f
+        )
+    )
     val request = remember(story.image) {
         ImageRequest.Builder(context)
             .data(story.image)
@@ -493,7 +503,7 @@ private fun DiscoverView(
         if (!story.image.isNullOrBlank()) {
             SubcomposeAsyncImage(
                 model = request,
-                contentDescription = "Editorial image for ${story.title}",
+                contentDescription = "Editorial image for \${story.title}",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
                 loading = {
@@ -506,57 +516,85 @@ private fun DiscoverView(
                 },
                 error = {
                     Box(
-                        Modifier.fillMaxSize().background(
-                            Brush.linearGradient(listOf(Color(0xFF263D58), Color(0xFF111B2A), Ink))
-                        ),
+                        Modifier.fillMaxSize().background(Color(0xFF101923)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("PUBLISHER IMAGE UNAVAILABLE", color = Color(0xFFC9D8EB), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.4.sp)
+                        Text(
+                            "PUBLISHER IMAGE UNAVAILABLE",
+                            color = Color(0xFFC9D8EB),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.4.sp
+                        )
                     }
                 },
                 success = { SubcomposeAsyncImageContent() }
             )
         } else {
             Box(
-                Modifier.fillMaxSize().background(
-                    Brush.linearGradient(listOf(Color(0xFF263D58), Color(0xFF111B2A), Ink))
-                ),
+                Modifier.fillMaxSize().background(Color(0xFF101923)),
                 contentAlignment = Alignment.Center
             ) {
-                Text("ECHO  •  NEWS BRIEFING", color = Color(0xFFC9D8EB), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
+                Text(
+                    "ECHO  •  NEWS BRIEFING",
+                    color = Color(0xFFC9D8EB),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 2.sp
+                )
             }
         }
 
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.58f),
-                    0.26f to Color.Black.copy(alpha = 0.06f),
-                    0.52f to Color.Black.copy(alpha = 0.24f),
-                    0.72f to Color.Black.copy(alpha = 0.72f),
-                    1f to Color.Black.copy(alpha = 0.94f)
-                )
-            )
-        )
-
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+            Modifier.fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("ECHO", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black, letterSpacing = 2.2.sp)
-                    Text(story.publisher.ifBlank { "Independent news briefing" }, color = Color(0xFFE8EEF7), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "ECHO",
+                        color = Color.White,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 2.4.sp,
+                        style = headlineShadow
+                    )
+                    Text(
+                        topicKey.uppercase(Locale.ROOT),
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp,
+                        style = headlineShadow
+                    )
+                }
+
+                if (refreshing) {
+                    CircularProgressIndicator(
+                        Modifier.size(18.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(8.dp))
+                } else {
+                    IconButton(onClick = onRefresh, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Default.Refresh, "Refresh briefing", tint = Color.White)
+                    }
                 }
                 Surface(
-                    color = Color(0xE6172639),
-                    shape = RoundedCornerShape(22.dp),
+                    color = Color.Black.copy(alpha = 0.38f),
+                    shape = CircleShape,
                     modifier = Modifier.clickable { onTopics() }
                 ) {
-                    Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Category, null, tint = Blue, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(7.dp))
-                        Text("Topics", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Category, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Topics", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -568,100 +606,90 @@ private fun DiscoverView(
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Surface(
-                    Modifier.weight(1f).clickable { openStory(context, story) },
-                    color = Color(0xEE08111F),
-                    shape = RoundedCornerShape(24.dp),
-                    tonalElevation = 5.dp
+                Column(
+                    Modifier.weight(1f).clickable { openStory(context, story) }
                 ) {
-                    Column(Modifier.padding(horizontal = 19.dp, vertical = 20.dp)) {
-                        Surface(color = Color(0xFF263D5B), shape = RoundedCornerShape(20.dp)) {
-                            Text(
-                                story.category.uppercase(),
-                                color = Color(0xFFD6E6FF),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 1.35.sp,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
-                            )
-                        }
-                        Spacer(Modifier.height(13.dp))
-                        Text(
-                            story.title,
-                            color = Color(0xFFFFFFFF),
-                            fontSize = 27.sp,
-                            lineHeight = 32.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 5,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (story.teaser.isNotBlank()) {
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                story.teaser,
-                                color = Color(0xFFE6EDF7),
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(story.publisher, color = Color(0xFFD6E2F0), fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("  •  ${story.published.take(25)}", color = Color(0xFFBFCDE0), fontSize = 10.sp, maxLines = 1)
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Text("Tap to read the full report", color = Color(0xFFB7D2FF), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                    Text(
+                        story.category.uppercase(Locale.ROOT),
+                        color = Color.White.copy(alpha = 0.94f),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.5.sp,
+                        style = headlineShadow
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        story.title,
+                        color = Color.White,
+                        fontSize = 28.sp,
+                        lineHeight = 33.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                        style = headlineShadow
+                    )
+                    Spacer(Modifier.height(9.dp))
+                    Text(
+                        "\${story.publisher.ifBlank { "Publisher" }}  •  \${story.published.take(25)}",
+                        color = Color.White.copy(alpha = 0.94f),
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = headlineShadow
+                    )
                 }
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(bottom = 6.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(bottom = 2.dp)
                 ) {
-                    IconButton(onClick = onSave, modifier = Modifier.size(48.dp).background(Color(0xE6172639), CircleShape)) {
+                    IconButton(
+                        onClick = onSave,
+                        modifier = Modifier.size(44.dp).background(Color.Black.copy(alpha = 0.40f), CircleShape)
+                    ) {
                         Icon(
                             if (isSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                             "Save story",
-                            tint = if (isSaved) Blue else Color.White
+                            tint = Color.White
                         )
                     }
                     IconButton(
                         onClick = {
                             val send = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, "${story.title}\n${story.link}")
+                                putExtra(Intent.EXTRA_TEXT, "\${story.title}\\n\${story.link}")
                             }
                             context.startActivity(Intent.createChooser(send, "Share story"))
                         },
-                        modifier = Modifier.size(48.dp).background(Color(0xE6172639), CircleShape)
-                    ) { Icon(Icons.Default.Share, "Share story", tint = Color.White) }
+                        modifier = Modifier.size(44.dp).background(Color.Black.copy(alpha = 0.40f), CircleShape)
+                    ) {
+                        Icon(Icons.Default.Share, "Share story", tint = Color.White)
+                    }
                 }
             }
 
             Row(
-                Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp),
+                Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "BRIEFING  ${position.toString().padStart(2, '0')} / ${total.toString().padStart(2, '0')}",
-                    color = Color(0xFFE4ECF7),
+                    "\${position.toString().padStart(2, '0')} / \${total.toString().padStart(2, '0')}",
+                    color = Color.White,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp,
-                    modifier = Modifier.weight(1f)
+                    letterSpacing = 1.1.sp,
+                    modifier = Modifier.weight(1f),
+                    style = headlineShadow
                 )
-                if (refreshing) CircularProgressIndicator(Modifier.size(15.dp), color = Blue, strokeWidth = 2.dp)
-                IconButton(onClick = onRefresh, modifier = Modifier.size(38.dp)) {
-                    Icon(Icons.Default.Refresh, "Refresh briefing", tint = Color.White)
-                }
             }
 
-            Surface(color = Color(0xF0142033), shape = RoundedCornerShape(21.dp)) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.48f),
+                shape = RoundedCornerShape(18.dp)
+            ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 8.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 7.dp),
                     horizontalArrangement = Arrangement.SpaceAround,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
