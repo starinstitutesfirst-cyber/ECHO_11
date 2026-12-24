@@ -1,0 +1,40 @@
+name: Import ECHO source archive
+
+on:
+  push:
+    paths:
+      - 'bootstrap/ECHO-11.8.tar.xz'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import-source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Expand source archive into repository root
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE="bootstrap/ECHO-11.8.tar.xz"
+          if [ ! -f "$ARCHIVE" ]; then
+            echo "No source archive remains; nothing to import."
+            exit 0
+          fi
+          xz -dc "$ARCHIVE" | tar -xf - -C .
+          rm -f "$ARCHIVE"
+          rmdir bootstrap 2>/dev/null || true
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No source changes detected."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Import ECHO 11.8 Android project source"
+          git push
