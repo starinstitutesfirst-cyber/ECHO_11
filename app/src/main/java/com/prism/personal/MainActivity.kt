@@ -503,7 +503,7 @@ private fun DiscoverView(
         if (!story.image.isNullOrBlank()) {
             SubcomposeAsyncImage(
                 model = request,
-                contentDescription = "Editorial image for \${story.title}",
+                contentDescription = "Editorial image for ${story.title}",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
                 loading = {
@@ -630,7 +630,7 @@ private fun DiscoverView(
                     )
                     Spacer(Modifier.height(9.dp))
                     Text(
-                        "\${story.publisher.ifBlank { "Publisher" }}  •  \${story.published.take(25)}",
+                        "${story.publisher.ifBlank { "Publisher" }}  •  ${story.published.take(25)}",
                         color = Color.White.copy(alpha = 0.94f),
                         fontSize = 10.sp,
                         maxLines = 1,
@@ -658,7 +658,7 @@ private fun DiscoverView(
                         onClick = {
                             val send = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, "\${story.title}\\n\${story.link}")
+                                putExtra(Intent.EXTRA_TEXT, "${story.title}\n${story.link}")
                             }
                             context.startActivity(Intent.createChooser(send, "Share story"))
                         },
@@ -674,7 +674,7 @@ private fun DiscoverView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "\${position.toString().padStart(2, '0')} / \${total.toString().padStart(2, '0')}",
+                    "${position.toString().padStart(2, '0')} / ${total.toString().padStart(2, '0')}",
                     color = Color.White,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
