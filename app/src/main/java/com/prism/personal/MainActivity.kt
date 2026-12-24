@@ -1,11 +1,17 @@
 package com.prism.personal
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -32,6 +38,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,9 +65,23 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val Ink = Color(0xFF080D17)
-private val Panel = Color(0xE6223043)
-private val Blue = Color(0xFF9FC3FF)
-private val Muted = Color(0xFFB6C2D2)
+private val Panel = Color(0xF0223043)
+private val Blue = Color(0xFFB7D2FF)
+private val Muted = Color(0xFFE1E8F0)
+private val EchoColors = darkColorScheme(
+    primary = Blue,
+    onPrimary = Ink,
+    secondary = Color(0xFFB6D8FF),
+    onSecondary = Ink,
+    background = Ink,
+    onBackground = Color(0xFFF8FAFF),
+    surface = Color(0xFF142033),
+    onSurface = Color(0xFFF8FAFF),
+    surfaceVariant = Color(0xFF26364B),
+    onSurfaceVariant = Muted,
+    outline = Color(0xFF9EADC1),
+    error = Color(0xFFFFB4AB)
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -90,27 +113,34 @@ private fun EchoApp() {
     var newTopic by remember { mutableStateOf("") }
     var editTopic by remember { mutableStateOf<String?>(null) }
     var editValue by remember { mutableStateOf("") }
+    var topicError by remember { mutableStateOf("") }
+    var notificationsEnabled by remember { mutableStateOf(NewsNotifications.isEnabled(context)) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        notificationsEnabled = granted
+        NewsNotifications.setEnabled(context, granted)
+        if (granted) NewsNotifications.schedule(context) else NewsNotifications.cancel(context)
+    }
 
     fun topicStories(source: List<NewsStory> = stories, topic: String = selectedTopic): List<NewsStory> =
         source.filter { topic == "All" || it.category.equals(topic, true) }
             .sortedByDescending { it.publishedAt ?: 0L }
 
-    fun refresh() {
+    fun refresh(topicSnapshot: List<String> = topics) {
         if (refreshing) return
         refreshing = true; message = ""
         scope.launch {
             try {
-                val latest = NewsRepository.refresh(context, topics)
+                val latest = NewsRepository.refresh(context, topicSnapshot)
                 val existingStories = stories
                 val mergedStories = withContext(Dispatchers.Default) { NewsRepository.merge(existingStories, latest) }
                 stories = mergedStories
                 withContext(Dispatchers.IO) { NewsRepository.saveCache(context, mergedStories) }
                 // Preserve the reading order already in progress; only append genuinely new stories.
                 val known = sequence.toSet()
-                val additions = topicStories().filter { it.key !in viewed }.map { it.feedId() }.filter { it !in known }
+                val additions = topicStories(source = mergedStories, topic = selectedTopic).filter { it.key !in viewed }.map { it.feedId() }.filter { it !in known }
                 sequence = sequence + additions
                 if (sequence.isEmpty()) sequence = topicStories().filter { it.key !in viewed }.map { it.feedId() }
-                if (stories.none { it.isFreshForUi() && (selectedTopic == "All" || it.category.equals(selectedTopic, true)) }) {
+                if (mergedStories.none { it.isFreshForUi() && (selectedTopic == "All" || it.category.equals(selectedTopic, true)) }) {
                     message = "No qualifying stories are available for this topic in the last 48 hours."
                 }
             } catch (_: Exception) {
@@ -167,16 +197,115 @@ private fun EchoApp() {
     val current = stories.firstOrNull { it.feedId() == currentKey && (selectedTopic == "All" || it.category.equals(selectedTopic, true)) }
     LaunchedEffect(current?.key, tab) { if (tab == "Discover" && current != null) markCurrentViewed(current) }
 
-    MaterialTheme {
+    MaterialTheme(colorScheme = EchoColors) {
         Surface(Modifier.fillMaxSize(), color = Ink) {
             when (tab) {
-                "Settings" -> SettingsView(
-                    topics = topics,
-                    onBack = { tab = "Discover" },
-                    onAdd = { showAdd = true },
-                    onEdit = { editTopic = it; editValue = it },
-                    onRemove = { value -> topics = topics.filterNot { it == value }; NewsRepository.saveTopics(context, topics); if (selectedTopic == value) selectTopic("All"); refresh() }
-                )
+                "Settings" -> {
+                    SettingsView(
+                        topics = topics,
+                        notificationsEnabled = notificationsEnabled,
+                        onNotificationToggle = { enabled ->
+                            if (!enabled) {
+                                notificationsEnabled = false
+                                NewsNotifications.setEnabled(context, false)
+                                NewsNotifications.cancel(context)
+                            } else if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                notificationsEnabled = true
+                                NewsNotifications.setEnabled(context, true)
+                                NewsNotifications.schedule(context)
+                            }
+                        },
+                        onBack = { tab = "Discover" },
+                        onAdd = { newTopic = ""; topicError = ""; showAdd = true },
+                        onEdit = { editTopic = it; editValue = it },
+                        onRemove = { value ->
+                            val updated = topics.filterNot { it == value }
+                            topics = updated
+                            NewsRepository.saveTopics(context, updated)
+                            if (selectedTopic == value) selectTopic("All")
+                            refresh(updated)
+                        }
+                    )
+                    if (showAdd) {
+                        AlertDialog(
+                            onDismissRequest = { showAdd = false; topicError = "" },
+                            containerColor = Color(0xFF172233),
+                            title = { Text("Add a topic", color = Color(0xFFF8FAFF), fontWeight = FontWeight.Bold) },
+                            text = {
+                                OutlinedTextField(
+                                    value = newTopic,
+                                    onValueChange = { newTopic = it; topicError = "" },
+                                    label = { Text("Topic or interest") },
+                                    singleLine = true,
+                                    isError = topicError.isNotBlank(),
+                                    supportingText = { if (topicError.isNotBlank()) Text(topicError, color = Color(0xFFFFB4AB)) },
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedTextColor = Color(0xFFF8FAFF), unfocusedTextColor = Color(0xFFF8FAFF),
+                                        focusedLabelColor = Blue, unfocusedLabelColor = Muted,
+                                        focusedBorderColor = Blue, unfocusedBorderColor = Color(0xFF9EADC1),
+                                        cursorColor = Blue, errorTextColor = Color(0xFFFFB4AB), errorBorderColor = Color(0xFFFFB4AB)
+                                    )
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    val value = newTopic.trim()
+                                    when {
+                                        value.isBlank() -> topicError = "Enter a topic name."
+                                        topics.any { it.equals(value, true) } -> topicError = "That topic is already in your list."
+                                        else -> {
+                                            val updated = topics + value
+                                            topics = updated
+                                            NewsRepository.saveTopics(context, updated)
+                                            showAdd = false
+                                            newTopic = ""
+                                            topicError = ""
+                                            refresh(updated)
+                                            message = "Added $value. Its briefing will appear as qualifying stories arrive."
+                                        }
+                                    }
+                                }) { Text("Add topic", color = Blue, fontWeight = FontWeight.SemiBold) }
+                            },
+                            dismissButton = { TextButton(onClick = { showAdd = false; topicError = "" }) { Text("Cancel", color = Muted) } }
+                        )
+                    }
+                    if (editTopic != null) {
+                        AlertDialog(
+                            onDismissRequest = { editTopic = null },
+                            containerColor = Color(0xFF172233),
+                            title = { Text("Rename topic", color = Color(0xFFF8FAFF), fontWeight = FontWeight.Bold) },
+                            text = {
+                                OutlinedTextField(
+                                    value = editValue,
+                                    onValueChange = { editValue = it },
+                                    singleLine = true,
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedTextColor = Color(0xFFF8FAFF), unfocusedTextColor = Color(0xFFF8FAFF),
+                                        focusedLabelColor = Blue, unfocusedLabelColor = Muted,
+                                        focusedBorderColor = Blue, unfocusedBorderColor = Color(0xFF9EADC1), cursorColor = Blue
+                                    )
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    val old = editTopic
+                                    val value = editValue.trim()
+                                    if (old != null && value.isNotBlank() && topics.none { it != old && it.equals(value, true) }) {
+                                        val updated = topics.map { if (it == old) value else it }
+                                        topics = updated
+                                        NewsRepository.saveTopics(context, updated)
+                                        if (selectedTopic == old) selectTopic(value)
+                                        refresh(updated)
+                                    }
+                                    editTopic = null
+                                }) { Text("Save", color = Blue, fontWeight = FontWeight.SemiBold) }
+                            },
+                            dismissButton = { TextButton(onClick = { editTopic = null }) { Text("Cancel", color = Muted) } }
+                        )
+                    }
+                }
                 "Saved", "History" -> CollectionView(
                     title = tab,
                     entries = if (tab == "Saved") saved else history,
@@ -220,31 +349,6 @@ private fun EchoApp() {
                         EmptyView(loading || refreshing, message, { refresh() }, { tab = "Settings" })
                     }
                     if (showTopics) TopicDialog(topics, selectedTopic, { selectTopic(it) }, { showTopics = false }, { showTopics = false; tab = "Settings" })
-                    if (showAdd) {
-                        AlertDialog(onDismissRequest = { showAdd = false }, containerColor = Color(0xFF202B3C),
-                            title = { Text("Add a topic", color = Color.White) },
-                            text = { OutlinedTextField(newTopic, { newTopic = it }, label = { Text("Topic or interest") }, singleLine = true) },
-                            confirmButton = { TextButton(onClick = {
-                                val v = newTopic.trim()
-                                if (v.isNotBlank() && topics.none { it.equals(v, true) }) { topics = topics + v; NewsRepository.saveTopics(context, topics); refresh() }
-                                newTopic = ""; showAdd = false
-                            }) { Text("Add", color = Blue) } },
-                            dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Cancel") } })
-                    }
-                    if (editTopic != null) {
-                        AlertDialog(onDismissRequest = { editTopic = null }, containerColor = Color(0xFF202B3C),
-                            title = { Text("Rename topic", color = Color.White) },
-                            text = { OutlinedTextField(editValue, { editValue = it }, singleLine = true) },
-                            confirmButton = { TextButton(onClick = {
-                                val old = editTopic; val value = editValue.trim()
-                                if (old != null && value.isNotBlank() && topics.none { it != old && it.equals(value, true) }) {
-                                    topics = topics.map { if (it == old) value else it }; NewsRepository.saveTopics(context, topics)
-                                    if (selectedTopic == old) selectTopic(value); refresh()
-                                }
-                                editTopic = null
-                            }) { Text("Save", color = Blue) } },
-                            dismissButton = { TextButton(onClick = { editTopic = null }) { Text("Cancel") } })
-                    }
                 }
             }
         }
@@ -285,10 +389,12 @@ private fun DiscoverView(
         } else {
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF344D68), Color(0xFF111B2A), Ink))))
         }
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(.28f), .38f to Color.Transparent, .62f to Color.Black.copy(.32f), .82f to Color.Black.copy(.82f), 1f to Color.Black.copy(.96f))))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(.48f), .30f to Color.Black.copy(.10f), .52f to Color.Black.copy(.34f), .70f to Color.Black.copy(.78f), .84f to Color.Black.copy(.94f), 1f to Color.Black.copy(.98f))))
         Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 18.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(story.publisher.ifBlank { "ECHO" }, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Surface(color = Color.Black.copy(alpha = 0.72f), shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f, fill = false)) {
+                    Text(story.publisher.ifBlank { "ECHO" }, color = Color(0xFFFFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp))
+                }
                 Surface(color = Panel, shape = RoundedCornerShape(22.dp), modifier = Modifier.clickable { onTopics() }) {
                     Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Category, null, tint = Color.White, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(7.dp)); Text("Topics", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -300,11 +406,11 @@ private fun DiscoverView(
                 Text(story.category.uppercase(), color = Blue, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
                 Spacer(Modifier.height(8.dp))
                 Text(story.title, color = Color.White, fontSize = 27.sp, lineHeight = 32.sp, fontWeight = FontWeight.ExtraBold, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                if (story.teaser.isNotBlank()) { Spacer(Modifier.height(9.dp)); Text(story.teaser, color = Color.White.copy(.9f), fontSize = 14.sp, lineHeight = 20.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                if (story.teaser.isNotBlank()) { Spacer(Modifier.height(9.dp)); Text(story.teaser, color = Color(0xFFF5F7FC), fontSize = 14.sp, lineHeight = 20.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(story.publisher, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("  ·  ${story.published.take(25)}", color = Muted.copy(.8f), fontSize = 10.sp, maxLines = 1)
+                    Text(story.publisher, color = Color(0xFFEAF0F8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("  ·  ${story.published.take(25)}", color = Color(0xFFD7E1EE), fontSize = 10.sp, maxLines = 1)
                 }
             }
             Spacer(Modifier.height(24.dp))
@@ -393,15 +499,34 @@ private fun CollectionView(title: String, entries: List<NewsStory>, onBack: () -
 }
 
 @Composable
-private fun SettingsView(topics: List<String>, onBack: () -> Unit, onAdd: () -> Unit, onEdit: (String) -> Unit, onRemove: (String) -> Unit) {
+private fun SettingsView(
+    topics: List<String>,
+    notificationsEnabled: Boolean,
+    onNotificationToggle: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    onAdd: () -> Unit,
+    onEdit: (String) -> Unit,
+    onRemove: (String) -> Unit
+) {
     Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 18.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("‹", color = Blue, fontSize = 32.sp, modifier = Modifier.clickable { onBack() }.padding(end = 12.dp))
             Text("Settings", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f)); TextButton(onClick = onAdd) { Text("+ Add", color = Blue) }
         }
-        Text("Manage the topics that shape your briefing.", color = Muted, fontSize = 13.sp)
-        LazyColumn(Modifier.weight(1f).padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Text("Manage the topics that shape your briefing.", color = Color(0xFFE1E8F0), fontSize = 13.sp)
+        Column(Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(14.dp)).background(Panel).padding(15.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Notifications", color = Color(0xFFF8FAFF), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(3.dp))
+                    Text("Daily alert when fresh stories are available", color = Color(0xFFE1E8F0), fontSize = 12.sp, lineHeight = 17.sp)
+                }
+                Switch(checked = notificationsEnabled, onCheckedChange = onNotificationToggle)
+            }
+            Text("ECHO checks your selected topics once a day and only alerts when it finds new stories. Android notification permission is required.", color = Color(0xFFD6E0ED), fontSize = 11.sp, lineHeight = 16.sp)
+        }
+        LazyColumn(Modifier.weight(1f).padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             items(topics, key = { it }) { topic ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(topic, color = Color.White, modifier = Modifier.weight(1f), fontWeight = FontWeight.Medium)
@@ -413,9 +538,9 @@ private fun SettingsView(topics: List<String>, onBack: () -> Unit, onAdd: () -> 
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(15.dp)) {
                     Text("About ECHO", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
-                    Text("ECHO collects recent headlines from publisher RSS feeds and topic searches. Discover only includes stories with a verifiable publication time within 48 hours. Some publishers do not expose article images; those stories use a neutral placeholder rather than a logo or unrelated image.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                    Text("ECHO collects recent headlines from publisher RSS feeds and topic searches. Discover only includes stories with a verifiable publication time within 48 hours. Some publishers do not expose article images; those stories use a neutral placeholder rather than a logo or unrelated image.", color = Color(0xFFE1E8F0), fontSize = 12.sp, lineHeight = 18.sp)
                     Spacer(Modifier.height(9.dp))
-                    Text("Open-source components: AndroidX, Jetpack Compose, Kotlin and Coil. Apache License 2.0.", color = Muted, fontSize = 11.sp)
+                    Text("Open-source components: AndroidX, Jetpack Compose, Kotlin and Coil. Apache License 2.0.", color = Color(0xFFE1E8F0), fontSize = 11.sp)
                 }
             }
         }
