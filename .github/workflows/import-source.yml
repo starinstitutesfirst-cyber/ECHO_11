@@ -3,12 +3,11 @@ name: Import ECHO source archive
 on:
   push:
     paths:
-      - 'bootstrap/ECHO-11.8.tar.xz'
+      - 'bootstrap/ECHO-11.8-new.tar.xz'
   workflow_dispatch:
 
 permissions:
   contents: write
-  workflows: write
 
 jobs:
   import-source:
@@ -22,14 +21,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ARCHIVE="bootstrap/ECHO-11.8.tar.xz"
+          ARCHIVE="bootstrap/ECHO-11.8-new.tar.xz"
           if [ ! -f "$ARCHIVE" ]; then
             echo "No source archive remains; nothing to import."
             exit 0
           fi
           xz -dc "$ARCHIVE" | tar -xf - -C .
-          rm -f "$ARCHIVE"
+          rm -f "$ARCHIVE" "bootstrap/ECHO-11.8.tar.xz"
           rmdir bootstrap 2>/dev/null || true
+          # The Android build workflow is added by the GitHub integration
+          # after the source import, because GITHUB_TOKEN cannot push workflow files.
+          rm -f .github/workflows/android.yml
           git add -A
           if git diff --cached --quiet; then
             echo "No source changes detected."
