@@ -15,3 +15,6 @@ Discover's vertical reading queue is rebuilt from the currently selected topic w
 ## Local build requirements
 
 JDK 17, Android SDK Platform 35, Android Build Tools 35.0.0, and Gradle 8.11.1.
+
+
+Source import trigger updated.
