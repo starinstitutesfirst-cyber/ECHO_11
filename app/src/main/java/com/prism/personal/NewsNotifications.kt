@@ -112,10 +112,10 @@ internal class NewsBriefingWorker(
 
         return runCatching {
             val before = NewsRepository.loadCache(context)
-            val previousIds = before.map { "\${it.category.lowercase()}|\${it.key}" }.toSet()
+            val previousIds = before.map { "${it.category.lowercase()}|${it.key}" }.toSet()
             val latest = NewsRepository.refresh(context, NewsRepository.loadTopics(context))
             val newStories = latest
-                .filter { "\${it.category.lowercase()}|\${it.key}" !in previousIds }
+                .filter { "${it.category.lowercase()}|${it.key}" !in previousIds }
                 .sortedByDescending { it.publishedAt ?: 0L }
             NewsNotifications.notifyNewStories(context, newStories)
             Result.success()
