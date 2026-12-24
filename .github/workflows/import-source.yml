@@ -3,7 +3,7 @@ name: Import ECHO source archive
 on:
   push:
     paths:
-      - 'bootstrap/ECHO-11.8-new.tar.xz'
+      - 'README.md'
   workflow_dispatch:
 
 permissions:
