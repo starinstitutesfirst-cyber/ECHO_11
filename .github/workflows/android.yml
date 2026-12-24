@@ -48,6 +48,8 @@ jobs:
           test -f app/src/main/java/com/prism/personal/EchoApplication.kt
           test -f app/src/main/java/com/prism/personal/MainActivity.kt
           test -f app/src/main/java/com/prism/personal/NewsRepository.kt
+          test -f app/src/main/java/com/prism/personal/NewsNotifications.kt
+          test -f app/src/main/java/com/prism/personal/ExcelBackup.kt
 
       - name: Build debug APK
         run: gradle --no-daemon --stacktrace --warning-mode all clean assembleDebug
