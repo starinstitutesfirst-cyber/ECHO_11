@@ -119,10 +119,10 @@ internal object NewsRepository {
     fun saveHistory(context: Context, stories: List<NewsStory>) = saveStories(context, "history", stories)
     private fun loadStories(context: Context, key: String): List<NewsStory> = runCatching {
         val a = JSONArray(prefs(context).getString(key, "[]") ?: "[]")
-        (0 until a.length()).mapNotNull { i -> runCatching { NewsStory.fromJson(a.getJSONObject(i)) }.getOrNull() }.distinctBy { it.key }
+        (0 until a.length()).mapNotNull { i -> runCatching { NewsStory.fromJson(a.getJSONObject(i)) }.getOrNull() }.distinctBy { it.category.lowercase(Locale.ROOT) + "|" + it.key }
     }.getOrDefault(emptyList())
     private fun saveStories(context: Context, key: String, stories: List<NewsStory>) {
-        val a = JSONArray(); stories.distinctBy { it.key }.take(300).forEach { a.put(it.json()) }
+        val a = JSONArray(); stories.distinctBy { it.category.lowercase(Locale.ROOT) + "|" + it.key }.take(300).forEach { a.put(it.json()) }
         prefs(context).edit().putString(key, a.toString()).apply()
     }
 
@@ -131,6 +131,54 @@ internal object NewsRepository {
         if (key.isBlank()) return
         val updated = (loadViewed(context) + key).toList().takeLast(1500).toSet()
         prefs(context).edit().putStringSet("viewed_story_keys", updated).apply()
+    }
+
+    fun saveViewed(context: Context, ids: Set<String>) {
+        prefs(context).edit().putStringSet("viewed_story_keys", ids.toList().takeLast(1500).toSet()).apply()
+    }
+
+    fun loadSelectedTopic(context: Context): String =
+        prefs(context).getString("selected_topic", "All")?.takeIf { it.isNotBlank() } ?: "All"
+
+    fun saveSelectedTopic(context: Context, topic: String) {
+        prefs(context).edit().putString("selected_topic", topic).apply()
+    }
+
+    private data class CachedImage(val found: Boolean, val url: String?)
+
+    private fun cachedImage(context: Context, articleUrl: String, now: Long = System.currentTimeMillis()): CachedImage {
+        val entries = runCatching { JSONArray(prefs(context).getString("publisher_image_cache_v1", "[]") ?: "[]") }
+            .getOrDefault(JSONArray())
+        for (i in 0 until entries.length()) {
+            val item = entries.optJSONObject(i) ?: continue
+            if (item.optString("key") != articleUrl) continue
+            val timestamp = item.optLong("at", 0L)
+            val image = item.optString("url").takeIf { it.isNotBlank() && it != "null" }
+            val ttl = if (image == null) TimeUnit.MINUTES.toMillis(15) else TimeUnit.DAYS.toMillis(30)
+            if (timestamp > 0L && now - timestamp < ttl) return CachedImage(true, image)
+            entries.remove(i)
+            prefs(context).edit().putString("publisher_image_cache_v1", entries.toString()).apply()
+            break
+        }
+        return CachedImage(false, null)
+    }
+
+    private fun storeCachedImages(context: Context, results: List<Pair<String, String?>>) {
+        if (results.isEmpty()) return
+        val entries = runCatching { JSONArray(prefs(context).getString("publisher_image_cache_v1", "[]") ?: "[]") }
+            .getOrDefault(JSONArray())
+        results.forEach { (key, url) ->
+            for (i in entries.length() - 1 downTo 0) {
+                if (entries.optJSONObject(i)?.optString("key") == key) entries.remove(i)
+            }
+            entries.put(JSONObject().apply {
+                put("key", key)
+                put("url", url ?: JSONObject.NULL)
+                put("at", System.currentTimeMillis())
+            })
+        }
+        while (entries.length() > 256) entries.remove(0)
+        prefs(context).edit().putString("publisher_image_cache_v1", entries.toString()).apply()
     }
 
     suspend fun refresh(context: Context, topics: List<String>): List<NewsStory> = withContext(Dispatchers.IO) {
@@ -154,20 +202,35 @@ internal object NewsRepository {
         // survive the relevance fix merely because they were already cached.
         val cached = loadCache(context).filter { isRelevantToTopic(it) }
         val combined = merge(cached, fresh).filter { isRelevantToTopic(it) }
-        // Enrich a small rotating batch of missing images; this is bounded so it cannot fan out across the feed.
-        val enrichSemaphore = Semaphore(2)
-        val missing = combined.filter { it.image.isNullOrBlank() }
+        // Reuse cached publisher images and recent negative results before opening article pages again.
+        val imageLookups = combined.filter { it.image.isNullOrBlank() }
+            .associate { story -> story.link to cachedImage(context, story.link) }
+        val fromImageCache = combined.map { story ->
+            val cached = imageLookups[story.link]
+            if (story.image.isNullOrBlank() && cached?.url != null) story.copy(image = cached.url) else story
+        }
+
+        // Resolve a rotating batch with bounded concurrency so image work cannot freeze the feed.
+        val missing = fromImageCache.filter { it.image.isNullOrBlank() && imageLookups[it.link]?.found != true }
+            .distinctBy { it.link }
         val start = prefs(context).getInt("image_enrich_cursor", 0).let { if (missing.isEmpty()) 0 else it % missing.size }
-        val candidates = (missing.drop(start) + missing.take(start)).take(4)
+        val candidates = (missing.drop(start) + missing.take(start)).take(8)
         if (missing.isNotEmpty()) prefs(context).edit().putInt("image_enrich_cursor", (start + candidates.size) % missing.size).apply()
-        val resolved = coroutineScope {
-            val images = candidates.map { story -> async {
+        val enrichSemaphore = Semaphore(4)
+        val extracted = coroutineScope {
+            candidates.map { story -> async {
                 enrichSemaphore.withPermit {
-                    val image = withTimeoutOrNull(5_000L) { runCatching { extractPublisherImage(story.link) }.getOrNull() }
-                    story.key to image
+                    val image = withTimeoutOrNull(4_500L) {
+                        runCatching { extractPublisherImage(story.link) }.getOrNull()
+                    }
+                    story.link to image
                 }
-            } }.awaitAll().toMap()
-            combined.map { story -> if (story.image.isNullOrBlank()) story.copy(image = images[story.key]) else story }
+            } }.awaitAll()
+        }
+        storeCachedImages(context, extracted)
+        val newImages = extracted.toMap()
+        val resolved = fromImageCache.map { story ->
+            if (story.image.isNullOrBlank()) story.copy(image = newImages[story.link]) else story
         }
         val result = merge(emptyList(), resolved)
         saveCache(context, result)
@@ -350,7 +413,8 @@ internal object NewsRepository {
                 val name = (a["property"] ?: a["name"] ?: "").lowercase()
                 if (name in setOf("og:image", "og:image:secure_url", "twitter:image", "twitter:image:src")) {
                     val raw = a["content"]
-                    if (isUsableImage(raw)) runCatching { URL(finalUrl, raw!!).toString() }.getOrNull()?.let { if (!isBadImage(it)) candidates += it to 100 }
+                    val resolved = raw?.let { runCatching { URL(finalUrl, it).toString() }.getOrNull() }
+                    if (isUsableImage(resolved)) resolved?.let { if (!isBadImage(it)) candidates += it to 100 }
                 }
             }
             val linkTags = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE)
@@ -358,15 +422,25 @@ internal object NewsRepository {
                 val a = attr.findAll(tag.value).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
                 if (a["rel"].equals("image_src", true)) a["href"]?.let { href -> runCatching { URL(finalUrl, href).toString() }.getOrNull()?.let { if (!isBadImage(it)) candidates += it to 75 } }
             }
+            extractImages(html, finalUrl).forEach { raw ->
+                runCatching { URL(finalUrl, raw).toString() }.getOrNull()?.let { if (!isBadImage(it)) candidates += it to 55 }
+            }
             return candidates.distinctBy { it.first }.maxByOrNull { it.second }?.first
         } finally { connection.disconnect() }
     }
 
-    private fun extractImages(html: String): List<String> {
+    private fun extractImages(html: String, baseUrl: URL? = null): List<String> {
         val regex = Regex("<(?:img|source)[^>]+>", RegexOption.IGNORE_CASE)
-        val attr = Regex("(?:src|data-src|data-original|data-lazy-src)=[\\\"']([^\\\"']+)[\\\"']", RegexOption.IGNORE_CASE)
-        return regex.findAll(html).mapNotNull { tag -> attr.find(tag.value)?.groupValues?.get(1)?.replace("&amp;", "&") }
-            .filter { isUsableImage(it) && !isBadImage(it) }.distinct().take(5).toList()
+        val attr = Regex("""(?:src|data-src|data-original|data-lazy-src)=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        val srcset = Regex("""srcset=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        return regex.findAll(html).mapNotNull { tag ->
+            val raw = attr.find(tag.value)?.groupValues?.get(1)?.replace("&amp;", "&")
+                ?: srcset.find(tag.value)?.groupValues?.get(1)?.substringBefore(",")?.trim()?.substringBefore(" ")
+            raw?.let { value ->
+                if (isUsableImage(value)) value
+                else baseUrl?.let { base -> runCatching { URL(base, value).toString() }.getOrNull() }
+            }
+        }.filter { isUsableImage(it) && !isBadImage(it) }.distinct().take(8).toList()
     }
 
     private fun isUsableImage(value: String?): Boolean = !value.isNullOrBlank() &&

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -50,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -58,11 +60,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
+import coil.compose.SubcomposeAsyncImageContent
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.request.Headers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private val Ink = Color(0xFF080D17)
 private val Panel = Color(0xF0223043)
@@ -90,7 +98,19 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun NewsStory.feedId(): String = "${category.trim().lowercase()}|$key"
+private fun NewsStory.feedId(): String = "${category.trim().lowercase(Locale.ROOT)}|$key"
+
+private fun isStoryViewed(story: NewsStory, viewed: Set<String>): Boolean =
+    story.feedId() in viewed || story.key in viewed
+
+private data class EchoInitialState(
+    val stories: List<NewsStory>,
+    val topics: List<String>,
+    val saved: List<NewsStory>,
+    val history: List<NewsStory>,
+    val viewed: Set<String>,
+    val selectedTopic: String
+)
 
 @Composable
 private fun EchoApp() {
@@ -115,10 +135,34 @@ private fun EchoApp() {
     var editValue by remember { mutableStateOf("") }
     var topicError by remember { mutableStateOf("") }
     var notificationsEnabled by remember { mutableStateOf(NewsNotifications.isEnabled(context)) }
+    var backupStatus by remember { mutableStateOf("") }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         notificationsEnabled = granted
         NewsNotifications.setEnabled(context, granted)
         if (granted) NewsNotifications.schedule(context) else NewsNotifications.cancel(context)
+    }
+    val backupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    ) { uri ->
+        if (uri == null) {
+            backupStatus = "Excel backup cancelled."
+        } else {
+            scope.launch {
+                backupStatus = "Preparing your Excel backup…"
+                try {
+                    withContext(Dispatchers.IO) {
+                        ExcelBackup.write(context, uri, stories, saved, history, topics, viewed, selectedTopic)
+                    }
+                    backupStatus = "Excel backup saved successfully."
+                } catch (error: Exception) {
+                    backupStatus = "Backup failed: ${error.message ?: "couldn't write the selected file"}"
+                }
+            }
+        }
+    }
+    fun createExcelBackup() {
+        val stamp = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())
+        backupLauncher.launch("ECHO_Backup_$stamp.xlsx")
     }
 
     fun topicStories(source: List<NewsStory> = stories, topic: String = selectedTopic): List<NewsStory> =
@@ -137,9 +181,9 @@ private fun EchoApp() {
                 withContext(Dispatchers.IO) { NewsRepository.saveCache(context, mergedStories) }
                 // Preserve the reading order already in progress; only append genuinely new stories.
                 val known = sequence.toSet()
-                val additions = topicStories(source = mergedStories, topic = selectedTopic).filter { it.key !in viewed }.map { it.feedId() }.filter { it !in known }
+                val additions = topicStories(source = mergedStories, topic = selectedTopic).filterNot { isStoryViewed(it, viewed) }.map { it.feedId() }.filter { it !in known }
                 sequence = sequence + additions
-                if (sequence.isEmpty()) sequence = topicStories().filter { it.key !in viewed }.map { it.feedId() }
+                if (sequence.isEmpty()) sequence = topicStories(source = mergedStories).filterNot { isStoryViewed(it, viewed) }.map { it.feedId() }
                 if (mergedStories.none { it.isFreshForUi() && (selectedTopic == "All" || it.category.equals(selectedTopic, true)) }) {
                     message = "No qualifying stories are available for this topic in the last 48 hours."
                 }
@@ -151,8 +195,9 @@ private fun EchoApp() {
 
     fun selectTopic(topic: String) {
         selectedTopic = topic
-        // Build a fresh, topic-scoped reading sequence. Never reuse the previous topic's queue.
-        sequence = topicStories(topic = topic).map { it.feedId() }
+        NewsRepository.saveSelectedTopic(context, topic)
+        // Start a topic at its first unread story, not at its previously viewed opening.
+        sequence = topicStories(topic = topic).filterNot { isStoryViewed(it, viewed) }.map { it.feedId() }
         cursor = 0
         showTopics = false
     }
@@ -161,41 +206,63 @@ private fun EchoApp() {
     // This prevents refreshes, cache merges, and topic switches from leaking stories
     // from another category into vertical navigation.
     LaunchedEffect(stories, selectedTopic) {
-        val scopedIds = topicStories(topic = selectedTopic).map { it.feedId() }
         val currentId = sequence.getOrNull(cursor)
+        val scopedIds = topicStories(topic = selectedTopic)
+            .filter { story -> !isStoryViewed(story, viewed) || story.feedId() == currentId }
+            .map { it.feedId() }
         sequence = scopedIds
         cursor = currentId?.let { scopedIds.indexOf(it).takeIf { index -> index >= 0 } } ?: 0
     }
 
     fun markCurrentViewed(story: NewsStory) {
-        if (story.key in viewed) return
-        viewed = viewed + story.key
-        val updatedHistory = (listOf(story) + history).distinctBy { it.key }.take(300)
+        val id = story.feedId()
+        if (id in viewed) return
+        val updatedViewed = (viewed + id).toSet()
+        viewed = updatedViewed
+        val updatedHistory = (listOf(story) + history).distinctBy { it.feedId() }.take(300)
         history = updatedHistory
         scope.launch(Dispatchers.IO) {
-            NewsRepository.markViewed(context, story.key)
+            NewsRepository.saveViewed(context, updatedViewed)
             NewsRepository.saveHistory(context, updatedHistory)
         }
     }
 
     LaunchedEffect(Unit) {
         val initial = withContext(Dispatchers.IO) {
-            Triple(NewsRepository.loadCache(context), NewsRepository.loadTopics(context), NewsRepository.loadSaved(context)) to
-                (NewsRepository.loadHistory(context) to NewsRepository.loadViewed(context))
+            val cachedStories = NewsRepository.loadCache(context)
+            val loadedTopics = NewsRepository.loadTopics(context)
+            val storedViewed = NewsRepository.loadViewed(context)
+            // Migrate legacy title-only read markers to category-aware story IDs.
+            val migratedViewed = (storedViewed.filter { it.contains("|") } +
+                cachedStories.filter { it.key in storedViewed }.map { it.feedId() }).toSet()
+            if (migratedViewed != storedViewed) NewsRepository.saveViewed(context, migratedViewed)
+            val storedTopic = NewsRepository.loadSelectedTopic(context)
+            val activeTopic = if (storedTopic == "All") "All"
+                else loadedTopics.firstOrNull { it.equals(storedTopic, true) } ?: "All"
+            EchoInitialState(
+                stories = cachedStories,
+                topics = loadedTopics,
+                saved = NewsRepository.loadSaved(context),
+                history = NewsRepository.loadHistory(context),
+                viewed = migratedViewed,
+                selectedTopic = activeTopic
+            )
         }
-        stories = initial.first.first
-        topics = initial.first.second
-        saved = initial.first.third
-        history = initial.second.first
-        viewed = initial.second.second
-        sequence = topicStories(source = initial.first.first, topic = "All").filter { it.key !in initial.second.second }.map { it.feedId() }
+        stories = initial.stories
+        topics = initial.topics
+        saved = initial.saved
+        history = initial.history
+        viewed = initial.viewed
+        selectedTopic = initial.selectedTopic
+        sequence = topicStories(source = initial.stories, topic = initial.selectedTopic)
+            .filterNot { isStoryViewed(it, initial.viewed) }.map { it.feedId() }
         loading = false
         refresh()
     }
 
     val currentKey = sequence.getOrNull(cursor)
     val current = stories.firstOrNull { it.feedId() == currentKey && (selectedTopic == "All" || it.category.equals(selectedTopic, true)) }
-    LaunchedEffect(current?.key, tab) { if (tab == "Discover" && current != null) markCurrentViewed(current) }
+    LaunchedEffect(current?.feedId(), tab) { if (tab == "Discover" && current != null) markCurrentViewed(current) }
 
     MaterialTheme(colorScheme = EchoColors) {
         Surface(Modifier.fillMaxSize(), color = Ink) {
@@ -204,6 +271,8 @@ private fun EchoApp() {
                     SettingsView(
                         topics = topics,
                         notificationsEnabled = notificationsEnabled,
+                        backupStatus = backupStatus,
+                        onBackup = { createExcelBackup() },
                         onNotificationToggle = { enabled ->
                             if (!enabled) {
                                 notificationsEnabled = false
@@ -313,10 +382,10 @@ private fun EchoApp() {
                     onOpen = { openStory(context, it) },
                     onRemove = { story ->
                         if (tab == "Saved") {
-                            val updated = saved.filterNot { it.key == story.key }; saved = updated
+                            val updated = saved.filterNot { it.feedId() == story.feedId() }; saved = updated
                             scope.launch(Dispatchers.IO) { NewsRepository.saveSaved(context, updated) }
                         } else {
-                            val updated = history.filterNot { it.key == story.key }; history = updated
+                            val updated = history.filterNot { it.feedId() == story.feedId() }; history = updated
                             scope.launch(Dispatchers.IO) { NewsRepository.saveHistory(context, updated) }
                         }
                     }
@@ -328,7 +397,7 @@ private fun EchoApp() {
                             topicKey = selectedTopic,
                             position = cursor + 1,
                             total = sequence.size,
-                            isSaved = saved.any { it.key == current.key },
+                            isSaved = saved.any { it.feedId() == current.feedId() },
                             refreshing = refreshing,
                             onRefresh = { refresh() },
                             onTopics = { showTopics = true },
@@ -337,10 +406,11 @@ private fun EchoApp() {
                             onNextTopic = { val choices = listOf("All") + topics; val i = choices.indexOf(selectedTopic).coerceAtLeast(0); selectTopic(choices[(i + 1) % choices.size]) },
                             onPreviousTopic = { val choices = listOf("All") + topics; val i = choices.indexOf(selectedTopic).coerceAtLeast(0); selectTopic(choices[if (i == 0) choices.lastIndex else i - 1]) },
                             onSave = {
-                                val updatedSaved = if (saved.any { it.key == current.key }) saved.filterNot { it.key == current.key } else listOf(current) + saved
+                                val updatedSaved = if (saved.any { it.feedId() == current.feedId() }) saved.filterNot { it.feedId() == current.feedId() } else listOf(current) + saved
                                 saved = updatedSaved
                                 scope.launch(Dispatchers.IO) { NewsRepository.saveSaved(context, updatedSaved) }
                             },
+                            onDiscover = { tab = "Discover" },
                             onHistory = { tab = "History" },
                             onSaved = { tab = "Saved" },
                             onSettings = { tab = "Settings" }
@@ -363,75 +433,257 @@ private fun openStory(context: Context, story: NewsStory) {
 
 @Composable
 private fun DiscoverView(
-    story: NewsStory, topicKey: String, position: Int, total: Int, isSaved: Boolean, refreshing: Boolean,
-    onRefresh: () -> Unit, onTopics: () -> Unit, onNext: () -> Unit, onPrevious: () -> Unit,
-    onNextTopic: () -> Unit, onPreviousTopic: () -> Unit, onSave: () -> Unit, onHistory: () -> Unit, onSaved: () -> Unit, onSettings: () -> Unit
+    story: NewsStory,
+    topicKey: String,
+    position: Int,
+    total: Int,
+    isSaved: Boolean,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
+    onTopics: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onNextTopic: () -> Unit,
+    onPreviousTopic: () -> Unit,
+    onSave: () -> Unit,
+    onDiscover: () -> Unit,
+    onHistory: () -> Unit,
+    onSaved: () -> Unit,
+    onSettings: () -> Unit
 ) {
-    var dx by remember(story.key) { mutableFloatStateOf(0f) }
-    var dy by remember(story.key) { mutableFloatStateOf(0f) }
+    var dx by remember(story.feedId()) { mutableFloatStateOf(0f) }
+    var dy by remember(story.feedId()) { mutableFloatStateOf(0f) }
     val context = LocalContext.current
     val request = remember(story.image) {
-        ImageRequest.Builder(context).data(story.image).size(1280, 1280).crossfade(false)
-            .memoryCachePolicy(CachePolicy.ENABLED).diskCachePolicy(CachePolicy.ENABLED).build()
+        ImageRequest.Builder(context)
+            .data(story.image)
+            .size(1440, 1920)
+            .httpHeaders(
+                Headers.Builder()
+                    .add("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36 ECHO/1.0")
+                    .add("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
+                    .build()
+            )
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .crossfade(180)
+            .build()
     }
-    Box(Modifier.fillMaxSize().background(Ink).pointerInput(story.feedId(), topicKey) {
-        detectDragGestures(onDragEnd = {
-            if (kotlin.math.abs(dy) > 75f && kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
-                if (dy < 0) onNext() else onPrevious()
-            } else if (kotlin.math.abs(dx) > 75f && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
-                if (dx < 0) onNextTopic() else onPreviousTopic()
-            }
-            dx = 0f; dy = 0f
-        }, onDrag = { change, amount -> change.consume(); dx += amount.x; dy += amount.y })
-    }) {
-        if (!story.image.isNullOrBlank()) {
-            AsyncImage(model = request, contentDescription = "News image", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        } else {
-            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF344D68), Color(0xFF111B2A), Ink))))
-        }
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(.48f), .30f to Color.Black.copy(.10f), .52f to Color.Black.copy(.34f), .70f to Color.Black.copy(.78f), .84f to Color.Black.copy(.94f), 1f to Color.Black.copy(.98f))))
-        Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 18.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(color = Color.Black.copy(alpha = 0.72f), shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f, fill = false)) {
-                    Text(story.publisher.ifBlank { "ECHO" }, color = Color(0xFFFFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp))
+
+    Box(
+        Modifier.fillMaxSize().background(Ink).pointerInput(story.feedId(), topicKey) {
+            detectDragGestures(
+                onDragEnd = {
+                    if (kotlin.math.abs(dy) > 75f && kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
+                        if (dy < 0) onNext() else onPrevious()
+                    } else if (kotlin.math.abs(dx) > 75f && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                        if (dx < 0) onNextTopic() else onPreviousTopic()
+                    }
+                    dx = 0f
+                    dy = 0f
+                },
+                onDrag = { change, amount ->
+                    change.consume()
+                    dx += amount.x
+                    dy += amount.y
                 }
-                Surface(color = Panel, shape = RoundedCornerShape(22.dp), modifier = Modifier.clickable { onTopics() }) {
-                    Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Category, null, tint = Color.White, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(7.dp)); Text("Topics", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            )
+        }
+    ) {
+        if (!story.image.isNullOrBlank()) {
+            SubcomposeAsyncImage(
+                model = request,
+                contentDescription = "Editorial image for ${story.title}",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                loading = {
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.linearGradient(listOf(Color(0xFF1C304A), Color(0xFF0A1220), Ink))
+                        ),
+                        contentAlignment = Alignment.Center
+                    ) { CircularProgressIndicator(color = Blue, strokeWidth = 2.dp) }
+                },
+                error = {
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.linearGradient(listOf(Color(0xFF263D58), Color(0xFF111B2A), Ink))
+                        ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("PUBLISHER IMAGE UNAVAILABLE", color = Color(0xFFC9D8EB), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.4.sp)
+                    }
+                },
+                success = { SubcomposeAsyncImageContent() }
+            )
+        } else {
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.linearGradient(listOf(Color(0xFF263D58), Color(0xFF111B2A), Ink))
+                ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("ECHO  •  NEWS BRIEFING", color = Color(0xFFC9D8EB), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
+            }
+        }
+
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.58f),
+                    0.26f to Color.Black.copy(alpha = 0.06f),
+                    0.52f to Color.Black.copy(alpha = 0.24f),
+                    0.72f to Color.Black.copy(alpha = 0.72f),
+                    1f to Color.Black.copy(alpha = 0.94f)
+                )
+            )
+        )
+
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("ECHO", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black, letterSpacing = 2.2.sp)
+                    Text(story.publisher.ifBlank { "Independent news briefing" }, color = Color(0xFFE8EEF7), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Surface(
+                    color = Color(0xE6172639),
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.clickable { onTopics() }
+                ) {
+                    Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Category, null, tint = Blue, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text("Topics", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
+
             Spacer(Modifier.weight(1f))
-            Column(Modifier.fillMaxWidth().padding(end = 58.dp).clickable { openStory(context, story) }) {
-                Text(story.category.uppercase(), color = Blue, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-                Spacer(Modifier.height(8.dp))
-                Text(story.title, color = Color.White, fontSize = 27.sp, lineHeight = 32.sp, fontWeight = FontWeight.ExtraBold, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                if (story.teaser.isNotBlank()) { Spacer(Modifier.height(9.dp)); Text(story.teaser, color = Color(0xFFF5F7FC), fontSize = 14.sp, lineHeight = 20.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(story.publisher, color = Color(0xFFEAF0F8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("  ·  ${story.published.take(25)}", color = Color(0xFFD7E1EE), fontSize = 10.sp, maxLines = 1)
+
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    Modifier.weight(1f).clickable { openStory(context, story) },
+                    color = Color(0xEE08111F),
+                    shape = RoundedCornerShape(24.dp),
+                    tonalElevation = 5.dp
+                ) {
+                    Column(Modifier.padding(horizontal = 19.dp, vertical = 20.dp)) {
+                        Surface(color = Color(0xFF263D5B), shape = RoundedCornerShape(20.dp)) {
+                            Text(
+                                story.category.uppercase(),
+                                color = Color(0xFFD6E6FF),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.35.sp,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(13.dp))
+                        Text(
+                            story.title,
+                            color = Color(0xFFFFFFFF),
+                            fontSize = 27.sp,
+                            lineHeight = 32.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 5,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (story.teaser.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                story.teaser,
+                                color = Color(0xFFE6EDF7),
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(story.publisher, color = Color(0xFFD6E2F0), fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("  •  ${story.published.take(25)}", color = Color(0xFFBFCDE0), fontSize = 10.sp, maxLines = 1)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text("Tap to read the full report", color = Color(0xFFB7D2FF), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(bottom = 6.dp)
+                ) {
+                    IconButton(onClick = onSave, modifier = Modifier.size(48.dp).background(Color(0xE6172639), CircleShape)) {
+                        Icon(
+                            if (isSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                            "Save story",
+                            tint = if (isSaved) Blue else Color.White
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, "${story.title}\n${story.link}")
+                            }
+                            context.startActivity(Intent.createChooser(send, "Share story"))
+                        },
+                        modifier = Modifier.size(48.dp).background(Color(0xE6172639), CircleShape)
+                    ) { Icon(Icons.Default.Share, "Share story", tint = Color.White) }
                 }
             }
-            Spacer(Modifier.height(24.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("$position / $total", color = Color.White.copy(.75f), fontSize = 11.sp, modifier = Modifier.weight(1f))
-                if (refreshing) CircularProgressIndicator(Modifier.size(16.dp), color = Blue, strokeWidth = 2.dp)
-                IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, "Refresh", tint = Color.White) }
-                IconButton(onClick = onHistory) { Icon(Icons.Default.History, "History", tint = Color.White) }
-                IconButton(onClick = onSaved) { Icon(Icons.Default.Bookmark, "Saved", tint = Color.White) }
-                IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings", tint = Color.White) }
+
+            Row(
+                Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "BRIEFING  ${position.toString().padStart(2, '0')} / ${total.toString().padStart(2, '0')}",
+                    color = Color(0xFFE4ECF7),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                if (refreshing) CircularProgressIndicator(Modifier.size(15.dp), color = Blue, strokeWidth = 2.dp)
+                IconButton(onClick = onRefresh, modifier = Modifier.size(38.dp)) {
+                    Icon(Icons.Default.Refresh, "Refresh briefing", tint = Color.White)
+                }
+            }
+
+            Surface(color = Color(0xF0142033), shape = RoundedCornerShape(21.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceAround,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    EditorialNavItem("Discover", Icons.Default.Home, true, onDiscover)
+                    EditorialNavItem("Saved", Icons.Default.BookmarkBorder, false, onSaved)
+                    EditorialNavItem("History", Icons.Default.History, false, onHistory)
+                    EditorialNavItem("Settings", Icons.Default.Settings, false, onSettings)
+                }
             }
         }
-        Column(Modifier.align(Alignment.CenterEnd).padding(end = 13.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            IconButton(onClick = onSave, modifier = Modifier.size(44.dp).background(Panel, CircleShape)) {
-                Icon(if (isSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, "Save story", tint = if (isSaved) Blue else Color.White)
-            }
-            IconButton(onClick = {
-                val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "${story.title}\n${story.link}") }
-                context.startActivity(Intent.createChooser(send, "Share story"))
-            }, modifier = Modifier.size(44.dp).background(Panel, CircleShape)) { Icon(Icons.Default.Share, "Share", tint = Color.White) }
-        }
+    }
+}
+
+@Composable
+private fun EditorialNavItem(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
+    Column(
+        Modifier.clip(RoundedCornerShape(14.dp)).clickable { onClick() }.padding(horizontal = 13.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(icon, contentDescription = label, tint = if (selected) Blue else Color(0xFFD1DCEB), modifier = Modifier.size(20.dp))
+        Spacer(Modifier.height(3.dp))
+        Text(label, color = if (selected) Color.White else Color(0xFFD1DCEB), fontSize = 10.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
     }
 }
 
@@ -483,7 +735,7 @@ private fun CollectionView(title: String, entries: List<NewsStory>, onBack: () -
         }
         if (visible.isEmpty()) Text("Nothing here yet.", color = Muted, modifier = Modifier.padding(top = 22.dp))
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(visible, key = { it.key }) { story ->
+            items(visible, key = { it.feedId() }) { story ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Panel).clickable { onOpen(story) }.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
                     AsyncImage(model = ImageRequest.Builder(LocalContext.current).data(story.image).size(320, 240).crossfade(false).build(), contentDescription = null, modifier = Modifier.size(82.dp, 76.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
                     Column(Modifier.weight(1f).padding(horizontal = 11.dp)) {
@@ -502,6 +754,8 @@ private fun CollectionView(title: String, entries: List<NewsStory>, onBack: () -
 private fun SettingsView(
     topics: List<String>,
     notificationsEnabled: Boolean,
+    backupStatus: String,
+    onBackup: () -> Unit,
     onNotificationToggle: (Boolean) -> Unit,
     onBack: () -> Unit,
     onAdd: () -> Unit,
@@ -527,6 +781,22 @@ private fun SettingsView(
             Text("ECHO checks your selected topics once a day and only alerts when it finds new stories. Android notification permission is required.", color = Color(0xFFD6E0ED), fontSize = 11.sp, lineHeight = 16.sp)
         }
         LazyColumn(Modifier.weight(1f).padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            item {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(16.dp)) {
+                    Text("Excel backup", color = Color(0xFFF8FAFF), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(5.dp))
+                    Text("Export your news cache, saved stories, reading history, topics and app state to a workbook.", color = Color(0xFFE1E8F0), fontSize = 12.sp, lineHeight = 18.sp)
+                    Spacer(Modifier.height(11.dp))
+                    Button(onClick = onBackup, colors = ButtonDefaults.buttonColors(containerColor = Blue, contentColor = Ink), shape = RoundedCornerShape(13.dp)) {
+                        Text("Export Excel backup", fontWeight = FontWeight.Bold)
+                    }
+                    if (backupStatus.isNotBlank()) {
+                        Spacer(Modifier.height(7.dp))
+                        Text(backupStatus, color = Color(0xFFD6E6FF), fontSize = 11.sp, lineHeight = 16.sp)
+                    }
+                    Text("Android will let you choose the folder and file name.", color = Color(0xFFBFCDE0), fontSize = 10.sp)
+                }
+            }
             items(topics, key = { it }) { topic ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(topic, color = Color.White, modifier = Modifier.weight(1f), fontWeight = FontWeight.Medium)
