@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Transparent canvas with an Internet Explorer-inspired blue e and orbit. -->
+    <path android:fillColor="#FF1687D9" android:pathData="M54,22 C35,22 21,36 21,55 C21,74 36,88 55,88 C68,88 79,82 85,71 L70,63 C66,70 61,73 54,73 C45,73 38,67 36,58 L87,58 C88,55 88,53 88,50 C86,34 73,22 54,22 Z M37,46 C40,38 46,34 54,34 C62,34 68,38 71,46 Z" />
+    <path android:fillColor="#FF00A4EF" android:pathData="M14,57 C18,34 39,13 64,13 C79,13 91,20 98,31 C88,18 72,15 58,19 C38,24 25,40 22,58 C19,77 32,91 49,94 C30,94 11,80 14,57 Z" />
+    <path android:fillColor="#FF0A66B7" android:pathData="M14,57 C29,47 51,43 72,47 C85,49 95,55 100,63 C89,54 75,52 62,53 C43,54 26,61 16,69 Z" />
+</vector>
