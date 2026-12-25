@@ -13,9 +13,9 @@ import androidx.compose.ui.res.painterResource
 import kotlin.random.Random
 
 @Composable
-internal fun EchoFallbackImage(storyKey:String, modifier:Modifier=Modifier) {
+internal fun EchoFallbackImage(storyKey:String, modifier:Modifier=Modifier, fixedTileIndex:Int?=null) {
     val context=LocalContext.current
-    val tileIndex=remember(storyKey) { Random.nextInt(8) }
+    val tileIndex=remember(storyKey,fixedTileIndex) { fixedTileIndex?.coerceIn(0,7) ?: Random.nextInt(8) }
     val tile=remember(context,tileIndex) {
         runCatching {
             val options=BitmapFactory.Options().apply { inScaled=false; inPreferredConfig=Bitmap.Config.ARGB_8888 }
