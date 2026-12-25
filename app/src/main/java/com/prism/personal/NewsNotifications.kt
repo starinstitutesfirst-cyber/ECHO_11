@@ -20,6 +20,9 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
+import java.time.Duration
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 internal object NewsNotifications {
     private const val PREFS = "prism_final"
@@ -29,6 +32,8 @@ internal object NewsNotifications {
     private const val NOTIFICATION_ID = 1108
     private const val IMMEDIATE_WORK_NAME = "echo_briefing_check_now"
     private const val KNOWN_STORY_IDS_KEY = "notification_known_story_ids"
+    private const val LAST_SLOT_KEY = "notification_last_slot"
+    private val INDIA_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
 
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ENABLED_KEY, false)
@@ -55,19 +60,38 @@ internal object NewsNotifications {
         createChannel(context)
         if (!isEnabled(context) || !canPost(context)) return
         val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        val now = ZonedDateTime.now(INDIA_ZONE)
+        val next = nextHalfHourSlot(now)
+        val initialDelay = Duration.between(now, next).toMillis().coerceAtLeast(1L)
         val periodic = PeriodicWorkRequestBuilder<NewsBriefingWorker>(30, TimeUnit.MINUTES)
-            .setConstraints(constraints).build()
+            .setConstraints(constraints)
+            .setInitialDelay(initialDelay, TimeUnit.MILLISECONDS)
+            .build()
         val manager = WorkManager.getInstance(context)
+        manager.cancelUniqueWork(IMMEDIATE_WORK_NAME)
         manager.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, periodic)
-        val immediate = OneTimeWorkRequestBuilder<NewsBriefingWorker>()
-            .setConstraints(constraints).setInitialDelay(30, TimeUnit.SECONDS).build()
-        manager.enqueueUniqueWork(IMMEDIATE_WORK_NAME, ExistingWorkPolicy.KEEP, immediate)
+    }
+
+    private fun nextHalfHourSlot(now: ZonedDateTime): ZonedDateTime {
+        var next = now.withSecond(0).withNano(0)
+        next = if (next.minute < 30) next.withMinute(30) else next.plusHours(1).withMinute(0)
+        if (next.hour < 6) next = next.withHour(6).withMinute(0)
+        if (next.hour > 23 || (next.hour == 23 && next.minute > 30)) {
+            next = next.plusDays(1).withHour(6).withMinute(0)
+        }
+        return next
+    }
+
+    private fun isInsideNotificationWindow(now: ZonedDateTime): Boolean {
+        val minutes = now.hour * 60 + now.minute
+        return minutes in (6 * 60)..(23 * 60 + 30)
     }
 
     fun cancel(context: Context) {
         val manager = WorkManager.getInstance(context)
         manager.cancelUniqueWork(WORK_NAME)
         manager.cancelUniqueWork(IMMEDIATE_WORK_NAME)
+        NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
     }
 
     private fun createChannel(context: Context) {
@@ -139,6 +163,13 @@ internal class NewsBriefingWorker(
     override suspend fun doWork(): Result {
         val context = applicationContext
         if (!NewsNotifications.isEnabled(context) || !NewsNotifications.canPost(context)) return Result.success()
+        val now = ZonedDateTime.now(ZoneId.of("Asia/Kolkata"))
+        val minuteOfDay = now.hour * 60 + now.minute
+        if (minuteOfDay !in (6 * 60)..(23 * 60 + 30)) return Result.success()
+        val slotMinute = if (now.minute < 30) 0 else 30
+        val slotKey = "${now.toLocalDate()}-${now.hour.toString().padStart(2, '0')}:${slotMinute.toString().padStart(2, '0')}"
+        val prefs = context.getSharedPreferences("prism_final", Context.MODE_PRIVATE)
+        if (prefs.getString("notification_last_slot", null) == slotKey) return Result.success()
         return runCatching {
             val knownBefore = NewsNotifications.knownStoryIds(context)
             val latest = NewsRepository.refresh(context, NewsRepository.loadTopics(context), resolveImages = false)
@@ -151,7 +182,10 @@ internal class NewsBriefingWorker(
             val newStories = latest.filter { NewsNotifications.storyId(it) !in knownBefore }
                 .sortedByDescending { it.publishedAt ?: 0L }
             val delivered = newStories.isEmpty() || NewsNotifications.notifyNewStories(context, newStories)
-            if (delivered) NewsNotifications.saveKnownStoryIds(context, (knownBefore + currentIds).toSet())
+            if (delivered) {
+                NewsNotifications.saveKnownStoryIds(context, (knownBefore + currentIds).toSet())
+                prefs.edit().putString("notification_last_slot", slotKey).apply()
+            }
             if (delivered) Result.success() else Result.retry()
         }.getOrElse { Result.retry() }
     }
