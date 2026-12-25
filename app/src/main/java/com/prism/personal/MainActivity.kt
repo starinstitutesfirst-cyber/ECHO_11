@@ -128,7 +128,7 @@ private fun EchoApp() {
     var saved by remember { mutableStateOf(emptyList<NewsStory>()) }
     var history by remember { mutableStateOf(emptyList<NewsStory>()) }
     var viewed by remember { mutableStateOf(emptySet<String>()) }
-    var selectedTopic by remember { mutableStateOf("All") }
+    var selectedTopic by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf("Discover") }
     var sequence by remember { mutableStateOf(emptyList<String>()) }
     var cursor by remember { mutableIntStateOf(0) }
@@ -198,7 +198,7 @@ private fun EchoApp() {
     }
 
     fun topicStories(source: List<NewsStory> = stories, topic: String = selectedTopic): List<NewsStory> =
-        source.filter { topic == "All" || it.category.equals(topic, true) }
+        source.filter { it.category.equals(topic, true) }
             .sortedByDescending { it.publishedAt ?: 0L }
 
     fun refresh(topicSnapshot: List<String> = topics) {
@@ -268,8 +268,7 @@ private fun EchoApp() {
                 cachedStories.filter { it.key in storedViewed }.map { it.feedId() }).toSet()
             if (migratedViewed != storedViewed) NewsRepository.saveViewed(context, migratedViewed)
             val storedTopic = NewsRepository.loadSelectedTopic(context)
-            val activeTopic = if (storedTopic == "All") "All"
-                else loadedTopics.firstOrNull { it.equals(storedTopic, true) } ?: "All"
+            val activeTopic = loadedTopics.firstOrNull { it.equals(storedTopic, true) } ?: loadedTopics.firstOrNull().orEmpty()
             EchoInitialState(
                 stories = cachedStories,
                 topics = loadedTopics,
@@ -292,7 +291,7 @@ private fun EchoApp() {
     }
 
     val currentKey = sequence.getOrNull(cursor)
-    val current = stories.firstOrNull { it.feedId() == currentKey && (selectedTopic == "All" || it.category.equals(selectedTopic, true)) }
+    val current = stories.firstOrNull { it.feedId() == currentKey && it.category.equals(selectedTopic, true) }
     LaunchedEffect(current?.feedId(), tab) { if (tab == "Discover" && current != null) markCurrentViewed(current) }
     LaunchedEffect(current?.feedId(), current?.image, current?.teaser, tab) {
         val visibleStory = current
@@ -342,7 +341,9 @@ private fun EchoApp() {
 
     MaterialTheme(colorScheme = EchoColors) {
         Surface(Modifier.fillMaxSize(), color = Ink) {
-            when (tab) {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    when (tab) {
                 "Settings" -> {
                     SettingsView(
                         topics = topics,
@@ -382,7 +383,7 @@ private fun EchoApp() {
                             val updated = topics.filterNot { it == value }
                             topics = updated
                             NewsRepository.saveTopics(context, updated)
-                            if (selectedTopic == value) selectTopic("All")
+                            if (selectedTopic == value) selectTopic(updated.firstOrNull().orEmpty())
                             refresh(updated)
                         }
                     )
@@ -492,8 +493,8 @@ private fun EchoApp() {
                             onTopics = { showTopics = true },
                             onNext = { if (cursor < sequence.lastIndex) cursor++ else message = "You've reached the end of this briefing. Refresh for new stories." },
                             onPrevious = { if (cursor > 0) cursor-- },
-                            onNextTopic = { val choices = listOf("All") + topics; val i = choices.indexOf(selectedTopic).coerceAtLeast(0); selectTopic(choices[(i + 1) % choices.size]) },
-                            onPreviousTopic = { val choices = listOf("All") + topics; val i = choices.indexOf(selectedTopic).coerceAtLeast(0); selectTopic(choices[if (i == 0) choices.lastIndex else i - 1]) },
+                            onNextTopic = { val choices = topics; if (choices.isNotEmpty()) { val i = choices.indexOf(selectedTopic).coerceAtLeast(0); selectTopic(choices[(i + 1) % choices.size]) } },
+                            onPreviousTopic = { val choices = topics; if (choices.isNotEmpty()) { val i = choices.indexOf(selectedTopic).coerceAtLeast(0); selectTopic(choices[if (i == 0) choices.lastIndex else i - 1]) } },
                             onSave = {
                                 val updatedSaved = if (saved.any { it.feedId() == current.feedId() }) saved.filterNot { it.feedId() == current.feedId() } else listOf(current) + saved
                                 saved = updatedSaved
@@ -528,6 +529,25 @@ private fun EchoApp() {
                         EmptyView(loading || refreshing, message, { refresh() }, { tab = "Settings" })
                     }
                     if (showTopics) TopicDialog(topics, selectedTopic, { selectTopic(it) }, { showTopics = false }, { showTopics = false; tab = "Settings" })
+                }
+                    }
+                }
+                Surface(
+                    color = Color(0xF20B1421),
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                    tonalElevation = 8.dp
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 7.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceAround,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        EditorialNavItem("Discover", Icons.Default.Home, tab == "Discover") { tab = "Discover" }
+                        EditorialNavItem("Saved", Icons.Default.BookmarkBorder, tab == "Saved") { tab = "Saved" }
+                        EditorialNavItem("History", Icons.Default.History, tab == "History") { tab = "History" }
+                        EditorialNavItem("Settings", Icons.Default.Settings, tab == "Settings") { tab = "Settings" }
+                    }
                 }
             }
         }
@@ -799,21 +819,6 @@ private fun DiscoverView(
                 )
             }
 
-            Surface(
-                color = Color.Black.copy(alpha = 0.48f),
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.SpaceAround,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    EditorialNavItem("Discover", Icons.Default.Home, true, onDiscover)
-                    EditorialNavItem("Saved", Icons.Default.BookmarkBorder, false, onSaved)
-                    EditorialNavItem("History", Icons.Default.History, false, onHistory)
-                    EditorialNavItem("Settings", Icons.Default.Settings, false, onSettings)
-                }
-            }
         }
     }
 }
@@ -837,7 +842,7 @@ private fun TopicDialog(topics: List<String>, selected: String, onSelect: (Strin
         text = {
             Column(Modifier.heightIn(max = 420.dp)) {
                 LazyColumn {
-                    items(listOf("All") + topics, key = { it }) { topic ->
+                    items(topics, key = { it }) { topic ->
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onSelect(topic) }.background(if (topic == selected) Color(0xFF2A405B) else Color.Transparent).padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(topic, color = Color.White, modifier = Modifier.weight(1f), fontWeight = if (topic == selected) FontWeight.Bold else FontWeight.Normal)
                             if (topic == selected) Text("Selected", color = Blue, fontSize = 11.sp)
