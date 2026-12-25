@@ -127,9 +127,9 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
                 Text("Your city has a million stories. We brought the numbers — and a little bit of the drama.",color=Color(0xFFC7D8ED),fontSize=11.sp,lineHeight=16.sp)
             }
         }
-        Box(Modifier.fillMaxWidth().height(248.dp).clip(RoundedCornerShape(25.dp))) {
+        Box(Modifier.fillMaxWidth().height(278.dp).clip(RoundedCornerShape(25.dp))) {
             EchoFallbackImage(heroBackdropKey,Modifier.fillMaxSize())
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x18071118),Color(0xD9071118),Color(0xF5071118)))))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x08071118),Color(0x70071118),Color(0xB8071118)))))
             Column(Modifier.fillMaxSize().padding(18.dp),verticalArrangement=Arrangement.SpaceBetween) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Icon(Icons.Filled.LocationCity,null,tint=Color(0xFFB9D2FF),modifier=Modifier.size(16.dp))
