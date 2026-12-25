@@ -702,7 +702,7 @@ private fun DiscoverView(
             Modifier.fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 10.dp)
+                .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 112.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
