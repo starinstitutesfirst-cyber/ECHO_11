@@ -18,7 +18,7 @@ internal fun EchoFallbackImage(storyKey:String, modifier:Modifier=Modifier) {
     val tileIndex=remember(storyKey) { Random.nextInt(8) }
     val tile=remember(context,tileIndex) {
         runCatching {
-            val options=BitmapFactory.Options().apply { inScaled=false; inPreferredConfig=Bitmap.Config.RGB_565 }
+            val options=BitmapFactory.Options().apply { inScaled=false; inPreferredConfig=Bitmap.Config.ARGB_8888 }
             val sheet=BitmapFactory.decodeResource(context.resources,R.drawable.echo_urban_fallbacks,options)
                 ?: error("Bundled urban photo sheet could not be decoded")
             val tw=sheet.width/4
