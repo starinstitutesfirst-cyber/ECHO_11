@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
 import java.text.SimpleDateFormat
@@ -82,21 +83,28 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
         }
     }
     LaunchedEffect(Unit) {
+        // All welcome-page refreshes are best-effort. Navigation never waits for feeds.
         refreshDashboard()
+        headlineStories = NewsRepository.loadCache(context)
+            .sortedByDescending { it.publishedAt ?: 0L }.take(4)
+        newsLoading = false
+        newsStatus = if (headlineStories.isEmpty()) "Your briefing will load inside ECHO."
+            else "${headlineStories.size} saved headlines ready"
         scope.launch {
-            try {
-                val loaded = withContext(Dispatchers.IO) {
-                    val cached = NewsRepository.loadCache(context)
-                    if (NewsRepository.hasRecentRefresh(context)) cached
+            val refreshed = withTimeoutOrNull(20_000L) {
+                withContext(Dispatchers.IO) {
+                    if (NewsRepository.hasRecentRefresh(context)) NewsRepository.loadCache(context)
                     else NewsRepository.refresh(context, NewsRepository.loadTopics(context), resolveImages = false)
                 }
-                headlineStories = loaded.sortedByDescending { it.publishedAt ?: 0L }.take(4)
-                val counts = loaded.groupingBy { it.category }.eachCount()
+            }
+            if (refreshed != null) {
+                headlineStories = refreshed.sortedByDescending { it.publishedAt ?: 0L }.take(4)
+                val counts = refreshed.groupingBy { it.category }.eachCount()
                 val readyTopics = counts.count { it.value >= 30 }
-                newsStatus = "${loaded.size} recent stories cached · $readyTopics topics already have 30+"
-            } catch (_: Exception) {
-                newsStatus = "Saved headlines remain available; refresh again in Discover."
-            } finally { newsLoading = false }
+                newsStatus = "${refreshed.size} recent stories · $readyTopics topics with 30+"
+            } else {
+                newsStatus = "Some feeds are taking longer. Open ECHO to read available stories."
+            }
         }
     }
 
@@ -134,6 +142,19 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
                             Spacer(Modifier.width(7.dp))
                             Text("CHENNAI BRIEFING",color=Color.White,fontSize=9.sp,fontWeight=FontWeight.Bold,letterSpacing=0.6.sp)
                         }
+                    }
+                }
+                Surface(
+                    onClick = onEnter,
+                    color = Color(0xFFB9D2FF),
+                    contentColor = Color(0xFF09111C),
+                    shape = RoundedCornerShape(15.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                ) {
+                    Row(Modifier.padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center) {
+                        Text("ENTER ECHO",fontWeight=FontWeight.ExtraBold,fontSize=12.sp,letterSpacing=1.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Filled.ArrowForward,null,modifier=Modifier.size(17.dp))
                     }
                 }
                 Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
