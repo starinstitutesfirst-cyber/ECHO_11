@@ -119,6 +119,41 @@ private val PUBLISHER_IMAGE_PROFILES = listOf(
         listOf("article-body-commercial-selector", "content__article-body", "article-body"),
         mapOf("og:image" to 20, "twitter:image" to 12),
         36
+    ),
+    PublisherImageProfile(
+        "Hindustan Times",
+        listOf("hindustantimes.com"),
+        listOf("story__body", "article-body", "story__image", "detail"),
+        mapOf("og:image" to 22, "twitter:image" to 12),
+        38
+    ),
+    PublisherImageProfile(
+        "India Today",
+        listOf("indiatoday.in"),
+        listOf("story__content", "story-content", "article-body", "stryimg"),
+        mapOf("og:image" to 22, "twitter:image" to 12),
+        38
+    ),
+    PublisherImageProfile(
+        "OneIndia",
+        listOf("oneindia.com"),
+        listOf("article-content", "article-body", "story-content"),
+        mapOf("og:image" to 18, "twitter:image" to 10),
+        34
+    ),
+    PublisherImageProfile(
+        "ArchDaily",
+        listOf("archdaily.com"),
+        listOf("article-content", "afd-article", "gallery-container", "gallery"),
+        mapOf("og:image" to 24, "twitter:image" to 12),
+        42
+    ),
+    PublisherImageProfile(
+        "Dezeen",
+        listOf("dezeen.com"),
+        listOf("article-body", "article__body", "gallery", "main-image"),
+        mapOf("og:image" to 24, "twitter:image" to 12),
+        42
     )
 )
 
@@ -351,6 +386,7 @@ internal object NewsRepository {
             selected.map { story ->
                 async {
                     semaphore.withPermit {
+                        recordRssImageLocation(context, story)
                         resolvePublisherStory(context, story)
                     }
                 }
@@ -904,10 +940,56 @@ internal object NewsRepository {
         }
     }
 
+    private fun collectStructuredTeasers(
+        value: Any?,
+        output: MutableList<String>,
+        depth: Int = 0
+    ) {
+        if (depth > 10 || output.size >= 30 || value == null || value == JSONObject.NULL) return
+        when (value) {
+            is JSONObject -> {
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val child = value.opt(key)
+                    when (key.lowercase(Locale.ROOT)) {
+                        "description", "articlebody", "abstract", "summary" -> {
+                            if (child is String) {
+                                child.plain().takeIf { it.length >= 45 }?.let(output::add)
+                            } else {
+                                collectStructuredTeasers(child, output, depth + 1)
+                            }
+                        }
+                        else -> collectStructuredTeasers(child, output, depth + 1)
+                    }
+                }
+            }
+            is JSONArray -> {
+                for (index in 0 until minOf(value.length(), 20)) {
+                    collectStructuredTeasers(value.opt(index), output, depth + 1)
+                }
+            }
+        }
+    }
+
     private fun extractArticleTeaser(html: String): String? {
         val metaRegex = Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE)
         val attrRegex = Regex("""([\w:-]+)\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
         val metaDescriptions = mutableListOf<String>()
+        val jsonLdRegex = Regex(
+            """<script\b[^>]*type\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        val structuredDescriptions = mutableListOf<String>()
+        jsonLdRegex.findAll(html).take(12).forEach { script ->
+            val payload = script.groupValues[1].trim()
+            if (payload.isNotBlank()) {
+                runCatching {
+                    val value: Any = if (payload.startsWith("[")) JSONArray(payload) else JSONObject(payload)
+                    collectStructuredTeasers(value, structuredDescriptions)
+                }
+            }
+        }
         metaRegex.findAll(html).forEach { tag ->
             val attrs = attrRegex.findAll(tag.value)
                 .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2].replace("&amp;", "&") }
@@ -948,7 +1030,7 @@ internal object NewsRepository {
             .toList()
 
         val paragraphText = paragraphs.joinToString(" ").take(560)
-        val metaText = metaDescriptions.maxByOrNull { it.length }.orEmpty()
+        val metaText = (metaDescriptions + structuredDescriptions).maxByOrNull { it.length }.orEmpty()
         val best = when {
             paragraphText.length >= 150 && paragraphText.length >= metaText.length -> paragraphText
             metaText.length >= 80 -> metaText
