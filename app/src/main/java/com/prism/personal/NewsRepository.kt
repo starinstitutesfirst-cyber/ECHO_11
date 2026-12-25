@@ -325,16 +325,18 @@ internal object NewsRepository {
             teaser = bestCachedTeaser ?: story.teaser
         )
         if (!forceRefresh &&
-            imageAlreadyAvailable &&
+            (imageAlreadyAvailable || cachedImageAvailable) &&
             cachedAsset == null &&
             teaserAlreadyUseful
         ) {
+            val mappedImage = if (imageAlreadyAvailable) story.image else imageFromCache
             val publisherHost = runCatching { URL(story.link).host.lowercase(Locale.ROOT) }.getOrDefault("")
-            val imageHost = story.image?.let { runCatching { URL(it).host.lowercase(Locale.ROOT) }.getOrNull() }
+            val imageHost = mappedImage?.let { runCatching { URL(it).host.lowercase(Locale.ROOT) }.getOrNull() }
+            val locator = if (imageAlreadyAvailable) "RSS feed image" else "legacy publisher image cache"
             storePublisherAsset(
                 context,
                 story.link,
-                PublisherPageData(story.image, story.teaser, publisherHost, imageHost, "RSS feed image")
+                PublisherPageData(mappedImage, cachedStory.teaser, publisherHost, imageHost, locator)
             )
             return@withContext cachedStory
         }
