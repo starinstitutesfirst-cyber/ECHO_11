@@ -120,7 +120,7 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
             .verticalScroll(rememberScrollState()).padding(horizontal=17.dp,vertical=12.dp),
         verticalArrangement=Arrangement.spacedBy(13.dp)
     ) {
-        Box(Modifier.fillMaxWidth().height(430.dp).clip(RoundedCornerShape(30.dp))) {
+        Box(Modifier.fillMaxWidth().height(520.dp).clip(RoundedCornerShape(30.dp))) {
             EchoFallbackImage(heroBackdropKey, Modifier.fillMaxSize())
             Box(Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
@@ -142,19 +142,6 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
                             Spacer(Modifier.width(7.dp))
                             Text("CHENNAI BRIEFING",color=Color.White,fontSize=9.sp,fontWeight=FontWeight.Bold,letterSpacing=0.6.sp)
                         }
-                    }
-                }
-                Surface(
-                    onClick = onEnter,
-                    color = Color(0xFFB9D2FF),
-                    contentColor = Color(0xFF09111C),
-                    shape = RoundedCornerShape(15.dp),
-                    modifier = Modifier.fillMaxWidth().height(46.dp)
-                ) {
-                    Row(Modifier.padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center) {
-                        Text("ENTER ECHO",fontWeight=FontWeight.ExtraBold,fontSize=12.sp,letterSpacing=1.sp)
-                        Spacer(Modifier.width(8.dp))
-                        Icon(Icons.Filled.ArrowForward,null,modifier=Modifier.size(17.dp))
                     }
                 }
                 Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -186,13 +173,6 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
                         }
                     }
                 }
-            }
-            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(30.dp)).background(Color.Transparent)
-                .then(Modifier)) {
-                androidx.compose.foundation.layout.Box(
-                    Modifier.align(Alignment.BottomEnd).padding(1.dp)
-                        .width(1.dp).height(1.dp)
-                )
             }
         }
         Text(
