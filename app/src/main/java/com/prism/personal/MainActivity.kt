@@ -149,7 +149,7 @@ private fun EchoApp() {
         notificationsEnabled = allowed
         NewsNotifications.setEnabled(context, allowed)
         if (allowed) {
-            notificationStatus = "Daily checks are scheduled. ECHO will alert you when newly published stories arrive."
+            notificationStatus = "A grouped headline briefing is scheduled every 30 minutes. New headlines replace the previous alert."
             NewsNotifications.schedule(context)
         } else {
             notificationStatus = "Notification permission is not available. Check Android app notification settings."
@@ -347,7 +347,7 @@ private fun EchoApp() {
                                 notificationStatus = "Notifications are blocked by Android. Allow them in ECHO app notification settings, then enable this switch again."
                             } else {
                                 notificationsEnabled = true
-                                notificationStatus = "Daily checks are scheduled. ECHO will alert you when newly published stories arrive."
+                                notificationStatus = "A grouped headline briefing is scheduled every 30 minutes. New headlines replace the previous alert."
                                 NewsNotifications.setEnabled(context, true)
                                 NewsNotifications.schedule(context)
                             }
@@ -605,24 +605,23 @@ private fun DiscoverView(
         }
     ) {
         if (!story.image.isNullOrBlank()) {
-            AsyncImage(
+            SubcomposeAsyncImage(
                 model = request,
                 contentDescription = "Editorial image for ${story.title}",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
-                placeholder = painterResource(R.drawable.echo_news_placeholder),
-                error = painterResource(R.drawable.echo_news_placeholder),
-                fallback = painterResource(R.drawable.echo_news_placeholder),
                 onError = {
                     if (imageRetryCount < 3) {
                         imageRetryCount += 1
                         onImageLoadError(story.image.orEmpty())
                     }
-                }
+                },
+                loading = { EchoFallbackImage(story.feedId(), Modifier.fillMaxSize()) },
+                error = { EchoFallbackImage(story.feedId(), Modifier.fillMaxSize()) },
+                content = { SubcomposeAsyncImageContent() }
             )
         } else {
-            Image(painterResource(R.drawable.echo_news_placeholder), "ECHO image placeholder",
-                Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            EchoFallbackImage(story.feedId(), Modifier.fillMaxSize())
         }
 
         Column(
@@ -900,11 +899,11 @@ private fun SettingsView(
                 Column(Modifier.weight(1f)) {
                     Text("Notifications", color = Color(0xFFF8FAFF), fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(3.dp))
-                    Text("Daily alert when fresh stories are available", color = Color(0xFFE1E8F0), fontSize = 12.sp, lineHeight = 17.sp)
+                    Text("One grouped headline alert every 30 minutes", color = Color(0xFFE1E8F0), fontSize = 12.sp, lineHeight = 17.sp)
                 }
                 Switch(checked = notificationsEnabled, onCheckedChange = onNotificationToggle)
             }
-            Text("ECHO checks your selected topics once a day and only alerts when it finds new stories. Android notification permission is required.", color = Color(0xFFD6E0ED), fontSize = 11.sp, lineHeight = 16.sp)
+            Text("ECHO checks your selected topics every 30 minutes and puts up to six new headlines into one notification. Android may defer checks to protect battery life; notification permission is required.", color = Color(0xFFD6E0ED), fontSize = 11.sp, lineHeight = 16.sp)
             if (notificationStatus.isNotBlank()) Text(notificationStatus, color = Color(0xFFB7D2FF), fontSize = 11.sp, lineHeight = 16.sp)
         }
         LazyColumn(Modifier.weight(1f).padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
