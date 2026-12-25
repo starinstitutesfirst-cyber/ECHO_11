@@ -276,6 +276,24 @@ private fun EchoApp() {
     val currentKey = sequence.getOrNull(cursor)
     val current = stories.firstOrNull { it.feedId() == currentKey && (selectedTopic == "All" || it.category.equals(selectedTopic, true)) }
     LaunchedEffect(current?.feedId(), tab) { if (tab == "Discover" && current != null) markCurrentViewed(current) }
+    LaunchedEffect(current?.feedId(), current?.image, tab) {
+        val visibleStory = current
+        if (tab == "Discover" && visibleStory != null && visibleStory.image.isNullOrBlank()) {
+            val storyId = visibleStory.feedId()
+            val resolvedImage = NewsRepository.resolveImageForStory(context, visibleStory)
+            if (!resolvedImage.isNullOrBlank()) {
+                val updatedStories = stories.map { story ->
+                    if (story.feedId() == storyId) story.copy(image = resolvedImage) else story
+                }
+                stories = updatedStories
+                withContext(Dispatchers.IO) {
+                    NewsRepository.saveCache(context, updatedStories)
+                }
+            }
+        }
+    }
+
+
 
     MaterialTheme(colorScheme = EchoColors) {
         Surface(Modifier.fillMaxSize(), color = Ink) {
@@ -488,6 +506,7 @@ private fun DiscoverView(
             .headers(
                 Headers.Builder()
                     .add("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36 ECHO/1.0")
+                    .add("Referer", story.link)
                     .add("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
                     .build()
             )
