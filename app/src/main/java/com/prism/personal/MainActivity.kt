@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
 import coil.request.CachePolicy
@@ -276,22 +277,46 @@ private fun EchoApp() {
     val currentKey = sequence.getOrNull(cursor)
     val current = stories.firstOrNull { it.feedId() == currentKey && (selectedTopic == "All" || it.category.equals(selectedTopic, true)) }
     LaunchedEffect(current?.feedId(), tab) { if (tab == "Discover" && current != null) markCurrentViewed(current) }
-    LaunchedEffect(current?.feedId(), current?.image, tab) {
+    LaunchedEffect(current?.feedId(), current?.image, current?.teaser, tab) {
         val visibleStory = current
-        if (tab == "Discover" && visibleStory != null && visibleStory.image.isNullOrBlank()) {
+        if (tab == "Discover" && visibleStory != null &&
+            (visibleStory.image.isNullOrBlank() || visibleStory.teaser.length < 300)
+        ) {
             val storyId = visibleStory.feedId()
-            val resolvedImage = NewsRepository.resolveImageForStory(context, visibleStory)
-            if (!resolvedImage.isNullOrBlank()) {
+            val enriched = NewsRepository.resolvePublisherStory(context, visibleStory)
+            if (enriched != visibleStory) {
                 val updatedStories = stories.map { story ->
-                    if (story.feedId() == storyId) story.copy(image = resolvedImage) else story
+                    if (story.feedId() == storyId) enriched else story
                 }
                 stories = updatedStories
                 withContext(Dispatchers.IO) {
                     NewsRepository.saveCache(context, updatedStories)
                 }
             }
+            prefetchStoryImage(context, enriched)
         }
     }
+
+    LaunchedEffect(tab, cursor, sequence) {
+        if (tab == "Discover") {
+            val upcoming = sequence.drop(cursor + 1).take(5).mapNotNull { id ->
+                stories.firstOrNull { it.feedId() == id }
+            }
+            if (upcoming.isNotEmpty()) {
+                val warmed = NewsRepository.enrichUpcomingStories(context, upcoming)
+                val replacements = warmed.associateBy { it.feedId() }
+                val updatedStories = stories.map { replacements[it.feedId()] ?: it }
+                if (updatedStories != stories) {
+                    stories = updatedStories
+                    withContext(Dispatchers.IO) {
+                        NewsRepository.saveCache(context, updatedStories)
+                    }
+                }
+                warmed.forEach { prefetchStoryImage(context, it) }
+            }
+        }
+    }
+
 
 
 
@@ -485,6 +510,24 @@ private fun EchoApp() {
 
 private fun NewsStory.isFreshForUi(): Boolean = (publishedAt ?: 0L) > System.currentTimeMillis() - 48L * 60L * 60L * 1000L
 
+private fun prefetchStoryImage(context: Context, story: NewsStory) {
+    val imageUrl = story.image?.takeIf { it.startsWith("https://") || it.startsWith("http://") } ?: return
+    val request = ImageRequest.Builder(context)
+        .data(imageUrl)
+        .size(1440, 1920)
+        .headers(
+            Headers.Builder()
+                .add("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36 ECHO/1.0")
+                .add("Referer", story.link)
+                .add("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
+                .build()
+        )
+        .memoryCachePolicy(CachePolicy.ENABLED)
+        .diskCachePolicy(CachePolicy.ENABLED)
+        .build()
+    context.imageLoader.enqueue(request)
+}
+
 private fun openStory(context: Context, story: NewsStory) {
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(story.link))) }
 }
@@ -658,10 +701,23 @@ private fun DiscoverView(
                         fontSize = 28.sp,
                         lineHeight = 33.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        maxLines = 4,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                         style = headlineShadow
                     )
+                    if (story.teaser.isNotBlank()) {
+                        Spacer(Modifier.height(7.dp))
+                        Text(
+                            story.teaser.take(520),
+                            color = Color.White.copy(alpha = 0.97f),
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            style = headlineShadow
+                        )
+                    }
                     Spacer(Modifier.height(9.dp))
                     Text(
                         "${story.publisher.ifBlank { "Publisher" }}  •  ${story.published.take(25)}",

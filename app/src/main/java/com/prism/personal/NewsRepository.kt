@@ -57,6 +57,79 @@ internal data class NewsStory(
 private const val MAX_AGE_MS = 48L * 60L * 60L * 1000L
 private const val FUTURE_SKEW_MS = 5L * 60L * 1000L
 private const val REFRESH_STATUS_KEY = "last_refresh_status"
+private const val PUBLISHER_ASSET_MAP_KEY = "publisher_asset_map_v1"
+
+private data class PublisherPageData(
+    val imageUrl: String?,
+    val teaser: String?,
+    val publisherHost: String,
+    val imageHost: String?,
+    val imageLocator: String
+)
+
+private data class CachedPublisherAsset(
+    val imageUrl: String?,
+    val teaser: String?,
+    val publisherHost: String,
+    val imageHost: String?,
+    val imageLocator: String,
+    val checkedAt: Long
+)
+
+private data class PublisherImageProfile(
+    val name: String,
+    val domainSuffixes: List<String>,
+    val leadMarkers: List<String>,
+    val metaBoosts: Map<String, Int>,
+    val leadContainerBoost: Int
+)
+
+private val PUBLISHER_IMAGE_PROFILES = listOf(
+    PublisherImageProfile(
+        "The Hindu",
+        listOf("thehindu.com"),
+        listOf("article-body", "articlebody", "article-content", "article-content__body", "story-body"),
+        mapOf("og:image" to 24, "og:image:secure_url" to 24, "twitter:image" to 12),
+        42
+    ),
+    PublisherImageProfile(
+        "Forbes India",
+        listOf("forbesindia.com", "forbes.com"),
+        listOf("article-image", "article__image", "image-gallery", "gallery-slide", "gallery__slide", "hero-image", "article-body"),
+        mapOf("og:image" to 24, "og:image:secure_url" to 24, "twitter:image" to 14),
+        48
+    ),
+    PublisherImageProfile(
+        "The Indian Express",
+        listOf("indianexpress.com"),
+        listOf("story-image", "custom-image", "article-image", "storybody", "articlebody"),
+        mapOf("og:image" to 20, "twitter:image" to 14),
+        38
+    ),
+    PublisherImageProfile(
+        "BBC",
+        listOf("bbc.com", "bbc.co.uk"),
+        listOf("article__body-content", "story-body", "bbc-article"),
+        mapOf("og:image" to 20, "twitter:image" to 12),
+        36
+    ),
+    PublisherImageProfile(
+        "The Guardian",
+        listOf("theguardian.com"),
+        listOf("article-body-commercial-selector", "content__article-body", "article-body"),
+        mapOf("og:image" to 20, "twitter:image" to 12),
+        36
+    )
+)
+
+private fun publisherImageProfile(articleUrl: String): PublisherImageProfile? {
+    val host = runCatching { URL(articleUrl).host.lowercase(Locale.ROOT) }.getOrNull() ?: return null
+    return PUBLISHER_IMAGE_PROFILES.firstOrNull { profile ->
+        profile.domainSuffixes.any { host == it || host.endsWith(".$it") }
+    }
+}
+
+
 private const val PREFS = "prism_final" // Kept for backward-compatible migration of existing installs.
 private const val CACHE_KEY = "stories_cache"
 private val DEFAULT_TOPICS = listOf("Tamil Nadu", "National", "World", "Architecture", "Urban Planning", "Transport", "Climate Change", "Technology")
@@ -178,32 +251,152 @@ internal object NewsRepository {
      * This bypasses a short-lived negative cache: an article may have been skipped by
      * the rotating background batch, so it deserves a direct attempt when the reader opens it.
      */
+    suspend fun resolvePublisherStory(
+        context: Context,
+        story: NewsStory,
+        forceRefresh: Boolean = false,
+        rejectedImageUrl: String? = null
+    ): NewsStory = withContext(Dispatchers.IO) {
+        val cachedAsset = cachedPublisherAsset(context, story.link)
+        val legacyCachedImage = if (cachedAsset == null) cachedImage(context, story.link).url else null
+        val rejected = setOfNotNull(rejectedImageUrl).filter { it.isNotBlank() }.toSet()
+
+        val cachedImageUrl = cachedAsset?.imageUrl ?: legacyCachedImage
+        val imageFromCache = cachedImageUrl?.takeUnless { it in rejected }
+        val cachedTeaser = cachedAsset?.teaser
+        val bestCachedTeaser = betterTeaser(story.teaser, cachedTeaser)
+
+        val imageAlreadyAvailable = !story.image.isNullOrBlank() && story.image !in rejected
+        val cachedImageAvailable = !imageFromCache.isNullOrBlank()
+        val teaserAlreadyUseful = (story.teaser.length >= 300) || (bestCachedTeaser?.length ?: 0) >= 300
+        val cacheRecentlyChecked = cachedAsset != null &&
+            System.currentTimeMillis() - cachedAsset.checkedAt < TimeUnit.MINUTES.toMillis(15)
+
+        val cachedStory = story.copy(
+            image = if (imageAlreadyAvailable) story.image else imageFromCache,
+            teaser = bestCachedTeaser ?: story.teaser
+        )
+        if (!forceRefresh &&
+            (imageAlreadyAvailable || cachedImageAvailable || cachedAsset != null) &&
+            teaserAlreadyUseful
+        ) return@withContext cachedStory
+
+        if (!forceRefresh && cacheRecentlyChecked &&
+            (!imageAlreadyAvailable || teaserAlreadyUseful)
+        ) return@withContext cachedStory
+
+        val ignored = rejected + if (forceRefresh) setOfNotNull(story.image) else emptySet()
+        val page = withTimeoutOrNull(12_000L) {
+            runCatching { extractPublisherPage(story.link, ignored) }.getOrNull()
+        } ?: return@withContext cachedStory
+
+        storePublisherAsset(context, story.link, page)
+        page.imageUrl?.let { storeCachedImages(context, listOf(story.link to it)) }
+
+        story.copy(
+            image = when {
+                forceRefresh && page.imageUrl != null -> page.imageUrl
+                imageAlreadyAvailable -> story.image
+                else -> page.imageUrl ?: imageFromCache
+            },
+            teaser = betterTeaser(story.teaser, page.teaser) ?: story.teaser
+        )
+    }
+
     suspend fun resolveImageForStory(
         context: Context,
         story: NewsStory,
         forceRefresh: Boolean = false,
         rejectedImageUrl: String? = null
-    ): String? = withContext(Dispatchers.IO) {
-        val rejected = setOfNotNull(rejectedImageUrl).filter { it.isNotBlank() }.toSet()
-        val current = story.image?.takeUnless { isBadImage(it) }
+    ): String? = resolvePublisherStory(context, story, forceRefresh, rejectedImageUrl).image
 
-        if (!forceRefresh && current != null && validateImageCandidate(story.link, current)) {
-            return@withContext current
+    /**
+     * Warm the article/image map for the next few stories while the current story is being read.
+     * This work is independent of topic names, so manually-added topics use the same publisher map.
+     */
+    suspend fun enrichUpcomingStories(
+        context: Context,
+        stories: List<NewsStory>
+    ): List<NewsStory> = withContext(Dispatchers.IO) {
+        val selected = stories.distinctBy { it.link }.take(5)
+        val semaphore = Semaphore(3)
+        coroutineScope {
+            selected.map { story ->
+                async {
+                    semaphore.withPermit {
+                        resolvePublisherStory(context, story)
+                    }
+                }
+            }.awaitAll()
         }
+    }
 
-        if (!forceRefresh) {
-            val cached = cachedImage(context, story.link).url
-            if (cached != null && cached !in rejected && validateImageCandidate(story.link, cached)) {
-                return@withContext cached
+    private fun betterTeaser(existing: String?, candidate: String?): String? {
+        val first = existing?.replace(Regex("\\\\s+"), " ")?.trim().orEmpty()
+        val second = candidate?.replace(Regex("\\\\s+"), " ")?.trim().orEmpty()
+        val usable = listOf(first, second).filter {
+            it.length >= 45 &&
+                !it.startsWith("read more", true) &&
+                !it.startsWith("advertisement", true) &&
+                !it.startsWith("subscribe", true)
+        }
+        return usable.maxByOrNull { it.length }?.take(560)
+    }
+
+    private fun cachedPublisherAsset(
+        context: Context,
+        articleUrl: String,
+        now: Long = System.currentTimeMillis()
+    ): CachedPublisherAsset? {
+        val entries = runCatching {
+            JSONArray(prefs(context).getString(PUBLISHER_ASSET_MAP_KEY, "[]") ?: "[]")
+        }.getOrDefault(JSONArray())
+        for (index in entries.length() - 1 downTo 0) {
+            val item = entries.optJSONObject(index) ?: continue
+            if (item.optString("articleUrl") != articleUrl) continue
+            val checkedAt = item.optLong("checkedAt", 0L)
+            val image = item.optString("imageUrl").takeIf { it.isNotBlank() && it != "null" }
+            val teaser = item.optString("teaser").takeIf { it.isNotBlank() && it != "null" }
+            val ttl = if (image != null || (teaser?.length ?: 0) >= 45) {
+                TimeUnit.DAYS.toMillis(7)
+            } else {
+                TimeUnit.MINUTES.toMillis(15)
             }
+            if (checkedAt > 0L && now - checkedAt < ttl) {
+                return CachedPublisherAsset(
+                    image,
+                    teaser,
+                    item.optString("publisherHost"),
+                    item.optString("imageHost").takeIf { it.isNotBlank() && it != "null" },
+                    item.optString("imageLocator"),
+                    checkedAt
+                )
+            }
+            entries.remove(index)
+            prefs(context).edit().putString(PUBLISHER_ASSET_MAP_KEY, entries.toString()).apply()
+            break
         }
+        return null
+    }
 
-        val ignored = rejected + if (forceRefresh) setOfNotNull(current) else emptySet()
-        val image = withTimeoutOrNull(18_000L) {
-            runCatching { extractPublisherImage(story.link, ignored) }.getOrNull()
+    private fun storePublisherAsset(context: Context, articleUrl: String, page: PublisherPageData) {
+        val entries = runCatching {
+            JSONArray(prefs(context).getString(PUBLISHER_ASSET_MAP_KEY, "[]") ?: "[]")
+        }.getOrDefault(JSONArray())
+        for (index in entries.length() - 1 downTo 0) {
+            if (entries.optJSONObject(index)?.optString("articleUrl") == articleUrl) entries.remove(index)
         }
-        storeCachedImages(context, listOf(story.link to image))
-        image
+        entries.put(JSONObject().apply {
+            put("articleUrl", articleUrl)
+            put("publisherHost", page.publisherHost)
+            put("imageUrl", page.imageUrl ?: JSONObject.NULL)
+            put("imageHost", page.imageHost ?: JSONObject.NULL)
+            put("imageLocator", page.imageLocator)
+            put("teaser", page.teaser ?: JSONObject.NULL)
+            put("checkedAt", System.currentTimeMillis())
+        })
+        while (entries.length() > 512) entries.remove(0)
+        prefs(context).edit().putString(PUBLISHER_ASSET_MAP_KEY, entries.toString()).apply()
     }
 
 
@@ -296,20 +489,26 @@ internal object NewsRepository {
         val withImages = if (!resolveImages) fromImageCache else {
             val missing = fromImageCache.filter { it.image.isNullOrBlank() && imageLookups[it.link]?.found != true }.distinctBy { it.link }
             val start = prefs(context).getInt("image_enrich_cursor", 0).let { if (missing.isEmpty()) 0 else it % missing.size }
-            val candidates = (missing.drop(start) + missing.take(start)).take(8)
+            val candidates = (missing.drop(start) + missing.take(start)).take(12)
             if (missing.isNotEmpty()) prefs(context).edit().putInt("image_enrich_cursor", (start + candidates.size) % missing.size).apply()
             val enrichSemaphore = Semaphore(4)
             val extracted = coroutineScope {
                 candidates.map { story -> async {
                     enrichSemaphore.withPermit {
-                        val image = withTimeoutOrNull(4_500L) { runCatching { extractPublisherImage(story.link) }.getOrNull() }
-                        story.link to image
+                        val page = withTimeoutOrNull(6_000L) { runCatching { extractPublisherPage(story.link) }.getOrNull() }
+                        story.link to page
                     }
                 } }.awaitAll()
             }
-            storeCachedImages(context, extracted)
-            val newImages = extracted.toMap()
-            fromImageCache.map { story -> if (story.image.isNullOrBlank()) story.copy(image = newImages[story.link]) else story }
+            extracted.forEach { (articleUrl, page) -> if (page != null) storePublisherAsset(context, articleUrl, page) }
+            val newPages = extracted.toMap()
+            fromImageCache.map { story ->
+                val page = newPages[story.link]
+                story.copy(
+                    image = if (story.image.isNullOrBlank()) page?.imageUrl ?: story.image else story.image,
+                    teaser = betterTeaser(story.teaser, page?.teaser) ?: story.teaser
+                )
+            }
         }
 
         val result = merge(emptyList(), withImages)
@@ -540,7 +739,7 @@ internal object NewsRepository {
                             ) {
                                 val bestImage = images.maxByOrNull { it.second }?.first
                                 items += NewsStory(
-                                    title.plain().take(240), summary.plain().take(260), resolvedLink,
+                                    title.plain().take(240), summary.plain().take(560), resolvedLink,
                                     bestImage, source.ifBlank { hostName(resolvedLink) }, feed.topic, date
                                 )
                             }
@@ -555,7 +754,7 @@ internal object NewsRepository {
         }
     }
 
-    private fun extractPublisherImage(articleUrl: String, rejectedImageUrls: Set<String> = emptySet()): String? {
+    private fun extractPublisherPage(articleUrl: String, rejectedImageUrls: Set<String> = emptySet()): PublisherPageData? {
         val url = runCatching { URL(articleUrl) }.getOrNull() ?: return null
         val connection = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 5_000
@@ -578,6 +777,7 @@ internal object NewsRepository {
             val html = connection.inputStream.bufferedReader(Charsets.UTF_8)
                 .use { it.readTextLimited(1_200_000) }
 
+            val profile = publisherImageProfile(finalUrl.toString())
             val candidates = mutableListOf<Pair<String, Int>>()
             fun addCandidate(raw: String?, score: Int) {
                 if (raw.isNullOrBlank()) return
@@ -598,7 +798,7 @@ internal object NewsRepository {
                     "image", "thumbnail", "thumbnailurl" -> 100
                     else -> if (attrs["itemprop"].equals("image", true)) 120 else 0
                 }
-                if (score > 0) addCandidate(attrs["content"] ?: attrs["href"], score)
+                if (score > 0) addCandidate(attrs["content"] ?: attrs["href"], score + (profile?.metaBoosts?.get(property) ?: 0))
             }
 
             // The Hindu and several other publishers expose the article image in JSON-LD
@@ -613,6 +813,19 @@ internal object NewsRepository {
                     runCatching {
                         val value: Any = if (payload.startsWith("[")) JSONArray(payload) else JSONObject(payload)
                         collectStructuredImageUrls(value, finalUrl, candidates)
+                    }
+                }
+            }
+
+            // Known publishers place lead images in different article/gallery containers.
+            // This is a host-to-locator map, not a topic-to-image hardcode.
+            profile?.leadMarkers?.forEach { marker ->
+                val markerIndex = html.indexOf(marker, ignoreCase = true)
+                if (markerIndex >= 0) {
+                    val start = (markerIndex - 1800).coerceAtLeast(0)
+                    val end = (markerIndex + 28_000).coerceAtMost(html.length)
+                    extractImages(html.substring(start, end), finalUrl).forEach {
+                        addCandidate(it, profile.leadContainerBoost)
                     }
                 }
             }
@@ -637,17 +850,86 @@ internal object NewsRepository {
 
             extractImages(html, finalUrl).forEach { addCandidate(it, 60) }
 
-            return candidates
+            val selected = candidates
                 .distinctBy { it.first }
                 .filter { it.first !in rejectedImageUrls }
                 .sortedByDescending { it.second }
                 .take(8)
-                .firstNotNullOfOrNull { (candidate, _) ->
-                    candidate.takeIf { validateImageCandidate(finalUrl.toString(), it) }
+                .firstNotNullOfOrNull { (candidate, score) ->
+                    candidate.takeIf { validateImageCandidate(finalUrl.toString(), it) }?.let { it to score }
                 }
+            val imageUrl = selected?.first
+            val imageScore = selected?.second ?: 0
+            val locator = when {
+                imageScore >= 170 -> "publisher lead container"
+                imageScore >= 145 -> "Open Graph / publisher metadata"
+                imageScore >= 118 -> "JSON-LD structured data"
+                imageScore >= 105 -> "article figure"
+                imageScore >= 95 -> "image_src link"
+                imageScore > 0 -> "article image element"
+                else -> "not found"
+            }
+            return PublisherPageData(
+                imageUrl = imageUrl,
+                teaser = extractArticleTeaser(html),
+                publisherHost = finalUrl.host.lowercase(Locale.ROOT),
+                imageHost = imageUrl?.let { runCatching { URL(it).host.lowercase(Locale.ROOT) }.getOrNull() },
+                imageLocator = locator
+            )
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun extractArticleTeaser(html: String): String? {
+        val metaRegex = Regex("<meta\\\\b[^>]*>", RegexOption.IGNORE_CASE)
+        val attrRegex = Regex("""([\\\\w:-]+)\\\\s*=\\\\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+        val metaDescriptions = mutableListOf<String>()
+        metaRegex.findAll(html).forEach { tag ->
+            val attrs = attrRegex.findAll(tag.value)
+                .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2].replace("&amp;", "&") }
+            val name = (attrs["property"] ?: attrs["name"] ?: "").lowercase(Locale.ROOT)
+            if (name in setOf("og:description", "twitter:description", "description", "article:summary")) {
+                attrs["content"]?.plain()?.takeIf { it.length >= 45 }?.let(metaDescriptions::add)
+            }
+        }
+
+        val articleBlock = Regex(
+            """<article\\\\b[^>]*>.*?</article>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        ).find(html)?.value ?: html
+
+        val cleaned = articleBlock
+            .replace(Regex("""<(script|style|noscript|nav|aside|footer|header)[^>]*>.*?</\\\\1>""",
+                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+            .replace(Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL), " ")
+
+        val paragraphs = Regex(
+            """<p\\\\b[^>]*>(.*?)</p>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        ).findAll(cleaned).map { it.groupValues[1].plain() }
+            .map { it.replace(Regex("\\\\s+"), " ").trim() }
+            .filter {
+                it.length >= 55 &&
+                    !it.startsWith("advertisement", true) &&
+                    !it.startsWith("subscribe", true) &&
+                    !it.startsWith("read more", true) &&
+                    !it.startsWith("also read", true) &&
+                    !it.contains("sign up for our newsletter", true)
+            }
+            .distinct()
+            .take(3)
+            .toList()
+
+        val paragraphText = paragraphs.joinToString(" ").take(560)
+        val metaText = metaDescriptions.maxByOrNull { it.length }.orEmpty()
+        val best = when {
+            paragraphText.length >= 150 && paragraphText.length >= metaText.length -> paragraphText
+            metaText.length >= 80 -> metaText
+            paragraphText.isNotBlank() -> paragraphText
+            else -> metaText
+        }
+        return best.take(560).takeIf { it.length >= 45 }
     }
 
     private fun collectStructuredImageUrls(
