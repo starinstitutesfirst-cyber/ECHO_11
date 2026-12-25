@@ -173,6 +173,23 @@ internal object NewsRepository {
         prefs(context).edit().putString("selected_topic", topic).apply()
     }
 
+    /**
+     * Resolve the publisher's lead image for a story that is currently on screen.
+     * This bypasses a short-lived negative cache: an article may have been skipped by
+     * the rotating background batch, so it deserves a direct attempt when the reader opens it.
+     */
+    suspend fun resolveImageForStory(context: Context, story: NewsStory): String? =
+        withContext(Dispatchers.IO) {
+            story.image?.takeUnless { isBadImage(it) }?.let { return@withContext it }
+            cachedImage(context, story.link).url?.let { return@withContext it }
+
+            val image = withTimeoutOrNull(10_000L) {
+                runCatching { extractPublisherImage(story.link) }.getOrNull()
+            }
+            storeCachedImages(context, listOf(story.link to image))
+            image
+        }
+
     private data class CachedImage(val found: Boolean, val url: String?)
 
     private fun cachedImage(context: Context, articleUrl: String, now: Long = System.currentTimeMillis()): CachedImage {
@@ -466,6 +483,9 @@ internal object NewsRepository {
                                     else if (href.isNullOrBlank()) link = parser.nextTextSafe().trim()
                                 }
                                 "description", "summary", "content", "encoded" -> {
+                                    if (tag == "content" &&
+                                        (attrs["medium"].equals("image", true) || type.startsWith("image/"))
+                                    ) image(mediaUrl, 100)
                                     val value = parser.nextTextSafe()
                                     if (summary.isBlank()) summary = value
                                     if (feed.trustRssImages) {
@@ -521,51 +541,181 @@ internal object NewsRepository {
     private fun extractPublisherImage(articleUrl: String): String? {
         val url = runCatching { URL(articleUrl) }.getOrNull() ?: return null
         val connection = (url.openConnection() as HttpURLConnection).apply {
-            connectTimeout = 2800; readTimeout = 3200; requestMethod = "GET"; instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36 ECHO/1.0")
-            setRequestProperty("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5")
+            connectTimeout = 5_000
+            readTimeout = 6_500
+            requestMethod = "GET"
+            instanceFollowRedirects = true
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            )
+            setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
+            setRequestProperty("Accept-Language", "en-IN,en;q=0.9")
+            setRequestProperty("Referer", "https://www.google.com/")
         }
+
         try {
             if (connection.responseCode !in 200..299) return null
             val finalUrl = connection.url
             if (finalUrl.host.contains("news.google.com", true)) return null
-            val html = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readTextLimited(300_000) }
-            val meta = Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE)
-            val attr = Regex("([\\w:-]+)\\s*=\\s*[\\\"']([^\\\"']*)[\\\"']", RegexOption.IGNORE_CASE)
+            val html = connection.inputStream.bufferedReader(Charsets.UTF_8)
+                .use { it.readTextLimited(1_200_000) }
+
             val candidates = mutableListOf<Pair<String, Int>>()
-            meta.findAll(html).forEach { tag ->
-                val a = attr.findAll(tag.value).associate { it.groupValues[1].lowercase() to it.groupValues[2].replace("&amp;", "&") }
-                val name = (a["property"] ?: a["name"] ?: "").lowercase()
-                if (name in setOf("og:image", "og:image:secure_url", "twitter:image", "twitter:image:src")) {
-                    val raw = a["content"]
-                    val resolved = raw?.let { runCatching { URL(finalUrl, it).toString() }.getOrNull() }
-                    if (isUsableImage(resolved)) resolved?.let { if (!isBadImage(it)) candidates += it to 100 }
+            fun addCandidate(raw: String?, score: Int) {
+                if (raw.isNullOrBlank()) return
+                val resolved = runCatching { URL(finalUrl, raw.trim()).toString() }.getOrNull() ?: return
+                if (isUsableImage(resolved) && !isBadImage(resolved)) candidates += resolved to score
+            }
+
+            val metaRegex = Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE)
+            val attrRegex = Regex("""([\w:-]+)\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+            metaRegex.findAll(html).forEach { tag ->
+                val attrs = attrRegex.findAll(tag.value)
+                    .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2].replace("&amp;", "&") }
+                val property = (attrs["property"] ?: attrs["name"] ?: attrs["itemprop"] ?: "")
+                    .lowercase(Locale.ROOT)
+                val score = when (property) {
+                    "og:image", "og:image:secure_url" -> 125
+                    "twitter:image", "twitter:image:src" -> 115
+                    "image", "thumbnail", "thumbnailurl" -> 100
+                    else -> if (attrs["itemprop"].equals("image", true)) 120 else 0
+                }
+                if (score > 0) addCandidate(attrs["content"] ?: attrs["href"], score)
+            }
+
+            // The Hindu and several other publishers expose the article image in JSON-LD
+            // even when RSS contains only the headline and canonical URL.
+            val jsonLdRegex = Regex(
+                """<script\b[^>]*type\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script>""",
+                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+            )
+            jsonLdRegex.findAll(html).take(12).forEach { script ->
+                val payload = script.groupValues[1].trim()
+                if (payload.isNotBlank()) {
+                    runCatching {
+                        val value: Any = if (payload.startsWith("[")) JSONArray(payload) else JSONObject(payload)
+                        collectStructuredImageUrls(value, finalUrl, candidates)
+                    }
                 }
             }
-            val linkTags = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE)
-            linkTags.findAll(html).forEach { tag ->
-                val a = attr.findAll(tag.value).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
-                if (a["rel"].equals("image_src", true)) a["href"]?.let { href -> runCatching { URL(finalUrl, href).toString() }.getOrNull()?.let { if (!isBadImage(it)) candidates += it to 75 } }
+
+            // Prefer an article's first figure image over unrelated images later on the page.
+            val figureRegex = Regex(
+                """<figure\b[^>]*>.*?</figure>""",
+                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+            )
+            figureRegex.findAll(html).take(4).forEachIndexed { index, figure ->
+                extractImages(figure.value, finalUrl).forEach { addCandidate(it, 105 - index * 3) }
             }
-            extractImages(html, finalUrl).forEach { raw ->
-                runCatching { URL(finalUrl, raw).toString() }.getOrNull()?.let { if (!isBadImage(it)) candidates += it to 55 }
+
+            val linkRegex = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE)
+            linkRegex.findAll(html).forEach { tag ->
+                val attrs = attrRegex.findAll(tag.value)
+                    .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2] }
+                if (attrs["rel"].orEmpty().contains("image_src", true)) {
+                    addCandidate(attrs["href"], 95)
+                }
             }
-            return candidates.distinctBy { it.first }.maxByOrNull { it.second }?.first
-        } finally { connection.disconnect() }
+
+            extractImages(html, finalUrl).forEach { addCandidate(it, 60) }
+
+            return candidates
+                .distinctBy { it.first }
+                .maxByOrNull { it.second }
+                ?.first
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun collectStructuredImageUrls(
+        value: Any?,
+        baseUrl: URL,
+        target: MutableList<Pair<String, Int>>,
+        inheritedImageContext: Boolean = false,
+        depth: Int = 0
+    ) {
+        if (depth > 12 || target.size > 80 || value == null || value == JSONObject.NULL) return
+        when (value) {
+            is JSONObject -> {
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val child = value.opt(key)
+                    val normalized = key.lowercase(Locale.ROOT)
+                    val isImageField = normalized in setOf(
+                        "image", "images", "thumbnail", "thumbnailurl", "contenturl",
+                        "primaryimageofpage", "associatedmedia"
+                    )
+                    collectStructuredImageUrls(
+                        child,
+                        baseUrl,
+                        target,
+                        inheritedImageContext || isImageField,
+                        depth + 1
+                    )
+                }
+            }
+            is JSONArray -> {
+                for (index in 0 until minOf(value.length(), 30)) {
+                    collectStructuredImageUrls(
+                        value.opt(index), baseUrl, target, inheritedImageContext, depth + 1
+                    )
+                }
+            }
+            is String -> {
+                if (inheritedImageContext) {
+                    val candidate = runCatching { URL(baseUrl, value.trim()).toString() }.getOrNull()
+                    if (candidate != null && isUsableImage(candidate) && !isBadImage(candidate)) {
+                        target += candidate to 118
+                    }
+                }
+            }
+        }
     }
 
     private fun extractImages(html: String, baseUrl: URL? = null): List<String> {
-        val regex = Regex("<(?:img|source)[^>]+>", RegexOption.IGNORE_CASE)
-        val attr = Regex("""(?:src|data-src|data-original|data-lazy-src)=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-        val srcset = Regex("""srcset=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-        return regex.findAll(html).mapNotNull { tag ->
-            val raw = attr.find(tag.value)?.groupValues?.get(1)?.replace("&amp;", "&")
-                ?: srcset.find(tag.value)?.groupValues?.get(1)?.substringBefore(",")?.trim()?.substringBefore(" ")
-            raw?.let { value ->
-                if (isUsableImage(value)) value
-                else baseUrl?.let { base -> runCatching { URL(base, value).toString() }.getOrNull() }
+        val tagRegex = Regex("<(?:img|source)[^>]+>", RegexOption.IGNORE_CASE)
+        val attrRegex = Regex("""([\w:-]+)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        val imageAttrs = listOf(
+            "src", "data-src", "data-original", "data-lazy-src", "data-original-src",
+            "data-image-src", "data-actualsrc", "data-fallback-src"
+        )
+        val srcsetAttrs = listOf("srcset", "data-srcset", "data-lazy-srcset", "data-original-srcset")
+        val result = mutableListOf<String>()
+
+        fun resolve(value: String): String? {
+            val raw = value.trim().substringBefore(" ").trim()
+            if (raw.isBlank() || raw.startsWith("data:", true) || raw.startsWith("blob:", true)) return null
+            val resolved = runCatching {
+                if (baseUrl == null) URL(raw).toString() else URL(baseUrl, raw).toString()
+            }.getOrNull() ?: return null
+            return resolved.takeIf { isUsableImage(it) && !isBadImage(it) }
+        }
+
+        tagRegex.findAll(html).take(300).forEach { tag ->
+            val attrs = attrRegex.findAll(tag.value)
+                .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2].replace("&amp;", "&") }
+
+            imageAttrs.firstNotNullOfOrNull { key -> attrs[key]?.let(::resolve) }?.let(result::add)
+
+            val srcset = srcsetAttrs.firstNotNullOfOrNull { key -> attrs[key] }
+            if (!srcset.isNullOrBlank()) {
+                val best = srcset.split(',')
+                    .mapNotNull { candidate ->
+                        val parts = candidate.trim().split(Regex("\\s+"))
+                        val imageUrl = parts.firstOrNull()?.let(::resolve) ?: return@mapNotNull null
+                        val width = parts.getOrNull(1)?.removeSuffix("w")?.toIntOrNull() ?: 0
+                        val density = parts.getOrNull(1)?.removeSuffix("x")?.toFloatOrNull() ?: 0f
+                        Triple(imageUrl, width, density)
+                    }
+                    .maxByOrNull { maxOf(it.second.toFloat(), it.third * 1000f) }
+                    ?.first
+                best?.let(result::add)
             }
-        }.filter { isUsableImage(it) && !isBadImage(it) }.distinct().take(8).toList()
+        }
+        return result.distinct().take(80)
     }
 
     private fun isUsableImage(value: String?): Boolean = !value.isNullOrBlank() &&
