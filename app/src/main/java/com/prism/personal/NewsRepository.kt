@@ -313,8 +313,19 @@ internal object NewsRepository {
     ): NewsStory = withContext(Dispatchers.IO) {
         val cachedAsset = cachedPublisherAsset(context, story.link)
         val legacyCachedImage = if (cachedAsset == null) cachedImage(context, story.link).url else null
-        val rejected = setOfNotNull(rejectedImageUrl).filter { it.isNotBlank() }.toSet()
-
+        // Do not trust an RSS or disk-cached image URL merely because it is non-empty.
+        // Some feeds return tracking pixels, expired CDN URLs, or HTML error pages.
+        // Probe the candidate using the same article Referer before allowing it to
+        // short-circuit publisher-page extraction.
+        val rejected = mutableSetOf<String>().apply {
+            rejectedImageUrl?.takeIf { it.isNotBlank() }?.let(::add)
+            listOfNotNull(story.image, cachedAsset?.imageUrl, legacyCachedImage)
+                .distinct()
+                .filter { it !in this }
+                .forEach { candidate ->
+                    if (!validateImageCandidate(story.link, candidate)) add(candidate)
+                }
+        }
         val cachedImageUrl = cachedAsset?.imageUrl ?: legacyCachedImage
         val imageFromCache = cachedImageUrl?.takeUnless { it in rejected }
         val cachedTeaser = cachedAsset?.teaser
@@ -428,7 +439,7 @@ internal object NewsRepository {
             val checkedAt = item.optLong("checkedAt", 0L)
             val image = item.optString("imageUrl").takeIf { it.isNotBlank() && it != "null" }
             val teaser = item.optString("teaser").takeIf { it.isNotBlank() && it != "null" }
-            val ttl = if (image != null) TimeUnit.DAYS.toMillis(7) else TimeUnit.MINUTES.toMillis(15)
+            val ttl = if (image != null) TimeUnit.DAYS.toMillis(7) else TimeUnit.MINUTES.toMillis(3)
             if (checkedAt > 0L && now - checkedAt < ttl) {
                 return CachedPublisherAsset(
                     image,
@@ -948,7 +959,7 @@ internal object NewsRepository {
                 .distinctBy { it.first }
                 .filter { it.first !in rejectedImageUrls }
                 .sortedByDescending { it.second }
-                .take(8)
+                .take(24)
                 .firstNotNullOfOrNull { (candidate, score) ->
                     candidate.takeIf { validateImageCandidate(finalUrl.toString(), it) }?.let { it to score }
                 }
