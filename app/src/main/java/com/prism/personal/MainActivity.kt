@@ -134,6 +134,7 @@ private fun EchoApp() {
     var cursor by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var refreshing by remember { mutableStateOf(false) }
+    var pendingRefreshTopics by remember { mutableStateOf<List<String>?>(null) }
     var message by remember { mutableStateOf("") }
     var showTopics by remember { mutableStateOf(false) }
     var showAdd by remember { mutableStateOf(false) }
@@ -202,41 +203,55 @@ private fun EchoApp() {
             .sortedByDescending { it.publishedAt ?: 0L }
 
     fun refresh(topicSnapshot: List<String> = topics) {
+        // Keep the newest requested topic set. Rapid additions must not be dropped
+        // just because an earlier network refresh is still running.
+        pendingRefreshTopics = topicSnapshot.toList()
         if (refreshing) return
-        refreshing = true; message = ""
+        refreshing = true
+        message = ""
         scope.launch {
             try {
-                val latest = NewsRepository.refresh(context, topicSnapshot)
-                val existingStories = stories
-                val mergedStories = withContext(Dispatchers.Default) { NewsRepository.merge(existingStories, latest) }
-                stories = mergedStories
-                withContext(Dispatchers.IO) { NewsRepository.saveCache(context, mergedStories) }
-                // Never strand Discover on an empty selected topic. Switch to the first
-                // configured category with fresh stories, while keeping every feed topic-pure.
-                val availableTopic = topicSnapshot.firstOrNull { topic ->
-                    mergedStories.any { it.isFreshForUi() && it.category.equals(topic, true) }
-                }
-                if (mergedStories.none { it.isFreshForUi() && it.category.equals(selectedTopic, true) } && availableTopic != null) {
-                    selectedTopic = availableTopic
-                    NewsRepository.saveSelectedTopic(context, availableTopic)
-                    sequence = topicStories(source = mergedStories, topic = availableTopic)
-                        .filterNot { isStoryViewed(it, viewed) }.map { it.feedId() }
-                    cursor = 0
-                    message = "Showing $availableTopic · your previous topic has no fresh stories yet."
-                } else {
-                    val known = sequence.toSet()
-                    val additions = topicStories(source = mergedStories, topic = selectedTopic)
-                        .filterNot { isStoryViewed(it, viewed) }.map { it.feedId() }.filter { it !in known }
-                    sequence = sequence + additions
-                }
-                if (availableTopic == null && mergedStories.isEmpty()) {
-                    message = NewsRepository.lastRefreshStatus(context).ifBlank {
-                        "No topic returned fresh stories yet. Saved, History and Settings remain available; try Refresh later."
+                while (pendingRefreshTopics != null) {
+                    val requestedTopics = pendingRefreshTopics.orEmpty()
+                    pendingRefreshTopics = null
+                    val latest = NewsRepository.refresh(context, requestedTopics)
+                    val existingStories = stories
+                    val mergedStories = withContext(Dispatchers.Default) {
+                        NewsRepository.merge(existingStories, latest)
+                    }
+                    stories = mergedStories
+                    withContext(Dispatchers.IO) {
+                        NewsRepository.saveCache(context, mergedStories)
+                    }
+                    val availableTopic = requestedTopics.firstOrNull { topic ->
+                        mergedStories.any { it.isFreshForUi() && it.category.equals(topic, true) }
+                    }
+                    if (mergedStories.none { it.isFreshForUi() && it.category.equals(selectedTopic, true) } && availableTopic != null) {
+                        selectedTopic = availableTopic
+                        NewsRepository.saveSelectedTopic(context, availableTopic)
+                        sequence = topicStories(source = mergedStories, topic = availableTopic)
+                            .filterNot { isStoryViewed(it, viewed) }.map { it.feedId() }
+                        cursor = 0
+                        message = "Showing $availableTopic · your previous topic has no fresh stories yet."
+                    } else {
+                        val known = sequence.toSet()
+                        val additions = topicStories(source = mergedStories, topic = selectedTopic)
+                            .filterNot { isStoryViewed(it, viewed) }
+                            .map { it.feedId() }.filter { it !in known }
+                        sequence = sequence + additions
+                    }
+                    if (availableTopic == null && mergedStories.isEmpty()) {
+                        message = NewsRepository.lastRefreshStatus(context).ifBlank {
+                            "No topic returned fresh stories yet. Saved, History and Settings remain available; try Refresh later."
+                        }
                     }
                 }
             } catch (_: Exception) {
                 message = "Couldn't refresh right now. Your cached briefing is still available."
-            } finally { refreshing = false; loading = false }
+            } finally {
+                refreshing = false
+                loading = false
+            }
         }
     }
 
@@ -557,7 +572,7 @@ private fun EchoApp() {
                     } else {
                         EmptyView(loading || refreshing, message, { refresh() }, { tab = "Settings" })
                     }
-                    if (showTopics) TopicDialog(topics.filter { topic -> stories.any { it.isFreshForUi() && it.category.equals(topic, true) } }, selectedTopic, { selectTopic(it) }, { showTopics = false })
+                    if (showTopics) TopicDialog(topics, selectedTopic, stories.groupingBy { it.category.lowercase(Locale.ROOT) }.eachCount(), { selectTopic(it) }, { showTopics = false })
                 }
                     }
                 }
@@ -867,7 +882,7 @@ private fun EditorialNavItem(label: String, icon: ImageVector, selected: Boolean
 }
 
 @Composable
-private fun TopicDialog(topics: List<String>, selected: String, onSelect: (String) -> Unit, onDismiss: () -> Unit) {
+private fun TopicDialog(topics: List<String>, selected: String, storyCounts: Map<String, Int>, onSelect: (String) -> Unit, onDismiss: () -> Unit) {
     AlertDialog(onDismissRequest = onDismiss, containerColor = Color(0xFF172233),
         title = { Text("Topics", color = Color.White, fontWeight = FontWeight.Bold) },
         text = {
@@ -876,7 +891,7 @@ private fun TopicDialog(topics: List<String>, selected: String, onSelect: (Strin
                     items(topics, key = { it }) { topic ->
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onSelect(topic) }.background(if (topic == selected) Color(0xFF2A405B) else Color.Transparent).padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(topic, color = Color.White, modifier = Modifier.weight(1f), fontWeight = if (topic == selected) FontWeight.Bold else FontWeight.Normal)
-                            if (topic == selected) Text("Selected", color = Blue, fontSize = 11.sp)
+                            Text(if (topic == selected) "Selected" else "${storyCounts[topic.lowercase(Locale.ROOT)] ?: 0} stories", color = if (topic == selected) Blue else Muted, fontSize = 11.sp)
                         }
                     }
                 }
