@@ -178,17 +178,34 @@ internal object NewsRepository {
      * This bypasses a short-lived negative cache: an article may have been skipped by
      * the rotating background batch, so it deserves a direct attempt when the reader opens it.
      */
-    suspend fun resolveImageForStory(context: Context, story: NewsStory): String? =
-        withContext(Dispatchers.IO) {
-            story.image?.takeUnless { isBadImage(it) }?.let { return@withContext it }
-            cachedImage(context, story.link).url?.let { return@withContext it }
+    suspend fun resolveImageForStory(
+        context: Context,
+        story: NewsStory,
+        forceRefresh: Boolean = false,
+        rejectedImageUrl: String? = null
+    ): String? = withContext(Dispatchers.IO) {
+        val rejected = setOfNotNull(rejectedImageUrl).filter { it.isNotBlank() }.toSet()
+        val current = story.image?.takeUnless { isBadImage(it) }
 
-            val image = withTimeoutOrNull(10_000L) {
-                runCatching { extractPublisherImage(story.link) }.getOrNull()
-            }
-            storeCachedImages(context, listOf(story.link to image))
-            image
+        if (!forceRefresh && current != null && validateImageCandidate(story.link, current)) {
+            return@withContext current
         }
+
+        if (!forceRefresh) {
+            val cached = cachedImage(context, story.link).url
+            if (cached != null && cached !in rejected && validateImageCandidate(story.link, cached)) {
+                return@withContext cached
+            }
+        }
+
+        val ignored = rejected + if (forceRefresh) setOfNotNull(current) else emptySet()
+        val image = withTimeoutOrNull(18_000L) {
+            runCatching { extractPublisherImage(story.link, ignored) }.getOrNull()
+        }
+        storeCachedImages(context, listOf(story.link to image))
+        image
+    }
+
 
     private data class CachedImage(val found: Boolean, val url: String?)
 
@@ -538,7 +555,7 @@ internal object NewsRepository {
         }
     }
 
-    private fun extractPublisherImage(articleUrl: String): String? {
+    private fun extractPublisherImage(articleUrl: String, rejectedImageUrls: Set<String> = emptySet()): String? {
         val url = runCatching { URL(articleUrl) }.getOrNull() ?: return null
         val connection = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 5_000
@@ -565,7 +582,7 @@ internal object NewsRepository {
             fun addCandidate(raw: String?, score: Int) {
                 if (raw.isNullOrBlank()) return
                 val resolved = runCatching { URL(finalUrl, raw.trim()).toString() }.getOrNull() ?: return
-                if (isUsableImage(resolved) && !isBadImage(resolved)) candidates += resolved to score
+                if (isUsableImage(resolved) && !isBadImage(resolved) && resolved !in rejectedImageUrls) candidates += resolved to score
             }
 
             val metaRegex = Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE)
@@ -622,8 +639,12 @@ internal object NewsRepository {
 
             return candidates
                 .distinctBy { it.first }
-                .maxByOrNull { it.second }
-                ?.first
+                .filter { it.first !in rejectedImageUrls }
+                .sortedByDescending { it.second }
+                .take(8)
+                .firstNotNullOfOrNull { (candidate, _) ->
+                    candidate.takeIf { validateImageCandidate(finalUrl.toString(), it) }
+                }
         } finally {
             connection.disconnect()
         }
@@ -646,7 +667,8 @@ internal object NewsRepository {
                     val normalized = key.lowercase(Locale.ROOT)
                     val isImageField = normalized in setOf(
                         "image", "images", "thumbnail", "thumbnailurl", "contenturl",
-                        "primaryimageofpage", "associatedmedia"
+                        "primaryimageofpage", "associatedmedia", "heroimage", "featuredimage",
+                        "leadimage", "socialimage", "ogimage", "coverimage", "imageurl"
                     )
                     collectStructuredImageUrls(
                         child,
@@ -675,14 +697,57 @@ internal object NewsRepository {
         }
     }
 
+    private fun validateImageCandidate(articleUrl: String, imageUrl: String): Boolean {
+        val url = runCatching { URL(imageUrl) }.getOrNull() ?: return false
+        val connection = runCatching { url.openConnection() as HttpURLConnection }.getOrNull() ?: return false
+        try {
+            connection.connectTimeout = 2_800
+            connection.readTimeout = 3_500
+            connection.requestMethod = "GET"
+            connection.instanceFollowRedirects = true
+            connection.setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36 ECHO/1.0"
+            )
+            connection.setRequestProperty("Referer", articleUrl)
+            connection.setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
+            if (connection.responseCode !in 200..299) return false
+
+            val mime = connection.contentType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            val header = ByteArray(32)
+            val count = connection.inputStream.use { it.read(header) }
+            if (count <= 0) return false
+            val prefix = String(header, 0, count, Charsets.US_ASCII).trimStart().lowercase(Locale.ROOT)
+            if (prefix.startsWith("<!doctype") || prefix.startsWith("<html") || prefix.startsWith("<?xml")) {
+                return false
+            }
+
+            val jpeg = count >= 3 && header[0] == 0xFF.toByte() &&
+                header[1] == 0xD8.toByte() && header[2] == 0xFF.toByte()
+            val png = count >= 8 && header[0] == 0x89.toByte() &&
+                header[1] == 0x50.toByte() && header[2] == 0x4E.toByte() && header[3] == 0x47.toByte()
+            val gif = count >= 6 && prefix.startsWith("gif8")
+            val webp = count >= 12 && prefix.startsWith("riff") &&
+                String(header, 8, 4, Charsets.US_ASCII) == "WEBP"
+            val avif = count >= 12 && String(header, 4, 4, Charsets.US_ASCII) == "ftyp" &&
+                String(header, 8, 4, Charsets.US_ASCII).startsWith("avi")
+            return mime.startsWith("image/") || jpeg || png || gif || webp || avif
+        } catch (_: Exception) {
+            return false
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     private fun extractImages(html: String, baseUrl: URL? = null): List<String> {
         val tagRegex = Regex("<(?:img|source)[^>]+>", RegexOption.IGNORE_CASE)
         val attrRegex = Regex("""([\w:-]+)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
         val imageAttrs = listOf(
             "src", "data-src", "data-original", "data-lazy-src", "data-original-src",
-            "data-image-src", "data-actualsrc", "data-fallback-src"
+            "data-image-src", "data-actualsrc", "data-fallback-src", "data-full-src",
+            "data-img-src", "data-image", "data-image-url", "data-zoom-src"
         )
-        val srcsetAttrs = listOf("srcset", "data-srcset", "data-lazy-srcset", "data-original-srcset")
+        val srcsetAttrs = listOf("srcset", "data-srcset", "data-lazy-srcset", "data-original-srcset", "data-full-srcset")
         val result = mutableListOf<String>()
 
         fun resolve(value: String): String? {
@@ -699,6 +764,10 @@ internal object NewsRepository {
                 .associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2].replace("&amp;", "&") }
 
             imageAttrs.firstNotNullOfOrNull { key -> attrs[key]?.let(::resolve) }?.let(result::add)
+
+            val style = attrs["style"].orEmpty()
+            Regex("""background(?:-image)?\s*:[^;]*url\([\s\"']*([^\s\"')]+)""", RegexOption.IGNORE_CASE)
+                .find(style)?.groupValues?.getOrNull(1)?.let(::resolve)?.let(result::add)
 
             val srcset = srcsetAttrs.firstNotNullOfOrNull { key -> attrs[key] }
             if (!srcset.isNullOrBlank()) {
