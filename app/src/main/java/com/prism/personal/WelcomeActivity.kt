@@ -163,9 +163,9 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
 
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             CityMetricCard(Modifier.weight(1f),"AIR QUALITY · AQI",aqi,
-                data?.pm25?.let { "PM2.5 · ${formatOne(it)} µg/m³" } ?: "PM2.5 unavailable",Icons.Filled.Air)
+                data?.pm25?.let { "PM2.5 · ${formatOne(it)} µg/m³" } ?: "PM2.5 unavailable",Icons.Filled.Air,"https://air-quality-api.open-meteo.com/")
             CityMetricCard(Modifier.weight(1f),"RESERVOIR STORAGE",storage,
-                if(data?.reservoirFullnessPct!=null) "$fullness of $capacity MCFT" else "Reading unavailable",Icons.Filled.WaterDrop)
+                if(data?.reservoirFullnessPct!=null) "$fullness of $capacity MCFT" else "Reading unavailable",Icons.Filled.WaterDrop,"https://www.neervazhvu.org/chennai")
         }
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             CityMetricCard(Modifier.weight(1f),"WATER RUNWAY",
