@@ -277,6 +277,20 @@ internal object NewsRepository {
             teaser = bestCachedTeaser ?: story.teaser
         )
         if (!forceRefresh &&
+            imageAlreadyAvailable &&
+            cachedAsset == null &&
+            teaserAlreadyUseful
+        ) {
+            val publisherHost = runCatching { URL(story.link).host.lowercase(Locale.ROOT) }.getOrDefault("")
+            val imageHost = story.image?.let { runCatching { URL(it).host.lowercase(Locale.ROOT) }.getOrNull() }
+            storePublisherAsset(
+                context,
+                story.link,
+                PublisherPageData(story.image, story.teaser, publisherHost, imageHost, "RSS feed image")
+            )
+            return@withContext cachedStory
+        }
+        if (!forceRefresh &&
             (imageAlreadyAvailable || cachedImageAvailable || cachedAsset != null) &&
             teaserAlreadyUseful
         ) return@withContext cachedStory
@@ -332,8 +346,8 @@ internal object NewsRepository {
     }
 
     private fun betterTeaser(existing: String?, candidate: String?): String? {
-        val first = existing?.replace(Regex("\\\\s+"), " ")?.trim().orEmpty()
-        val second = candidate?.replace(Regex("\\\\s+"), " ")?.trim().orEmpty()
+        val first = existing?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+        val second = candidate?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
         val usable = listOf(first, second).filter {
             it.length >= 45 &&
                 !it.startsWith("read more", true) &&
@@ -357,11 +371,7 @@ internal object NewsRepository {
             val checkedAt = item.optLong("checkedAt", 0L)
             val image = item.optString("imageUrl").takeIf { it.isNotBlank() && it != "null" }
             val teaser = item.optString("teaser").takeIf { it.isNotBlank() && it != "null" }
-            val ttl = if (image != null || (teaser?.length ?: 0) >= 45) {
-                TimeUnit.DAYS.toMillis(7)
-            } else {
-                TimeUnit.MINUTES.toMillis(15)
-            }
+            val ttl = if (image != null) TimeUnit.DAYS.toMillis(7) else TimeUnit.MINUTES.toMillis(15)
             if (checkedAt > 0L && now - checkedAt < ttl) {
                 return CachedPublisherAsset(
                     image,
@@ -825,7 +835,7 @@ internal object NewsRepository {
                     val start = (markerIndex - 1800).coerceAtLeast(0)
                     val end = (markerIndex + 28_000).coerceAtMost(html.length)
                     extractImages(html.substring(start, end), finalUrl).forEach {
-                        addCandidate(it, profile.leadContainerBoost)
+                        addCandidate(it, 150 + profile.leadContainerBoost)
                     }
                 }
             }
@@ -882,8 +892,8 @@ internal object NewsRepository {
     }
 
     private fun extractArticleTeaser(html: String): String? {
-        val metaRegex = Regex("<meta\\\\b[^>]*>", RegexOption.IGNORE_CASE)
-        val attrRegex = Regex("""([\\\\w:-]+)\\\\s*=\\\\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+        val metaRegex = Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE)
+        val attrRegex = Regex("""([\w:-]+)\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
         val metaDescriptions = mutableListOf<String>()
         metaRegex.findAll(html).forEach { tag ->
             val attrs = attrRegex.findAll(tag.value)
@@ -895,20 +905,23 @@ internal object NewsRepository {
         }
 
         val articleBlock = Regex(
-            """<article\\\\b[^>]*>.*?</article>""",
+            """<article\b[^>]*>.*?</article>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         ).find(html)?.value ?: html
 
         val cleaned = articleBlock
-            .replace(Regex("""<(script|style|noscript|nav|aside|footer|header)[^>]*>.*?</\\\\1>""",
-                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+            .replace(
+                Regex("""<(script|style|noscript|nav|aside|footer|header)[^>]*>.*?</\1>""",
+                    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+                " "
+            )
             .replace(Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL), " ")
 
         val paragraphs = Regex(
-            """<p\\\\b[^>]*>(.*?)</p>""",
+            """<p\b[^>]*>(.*?)</p>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         ).findAll(cleaned).map { it.groupValues[1].plain() }
-            .map { it.replace(Regex("\\\\s+"), " ").trim() }
+            .map { it.replace(Regex("\\s+"), " ").trim() }
             .filter {
                 it.length >= 55 &&
                     !it.startsWith("advertisement", true) &&
