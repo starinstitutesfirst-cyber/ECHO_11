@@ -567,7 +567,8 @@ internal object NewsRepository {
         val withImages = if (!resolveImages) fromImageCache else {
             val missing = fromImageCache.filter { it.image.isNullOrBlank() && imageLookups[it.link]?.found != true }.distinctBy { it.link }
             val start = prefs(context).getInt("image_enrich_cursor", 0).let { if (missing.isEmpty()) 0 else it % missing.size }
-            val candidates = (missing.drop(start) + missing.take(start)).take(8)
+            val rotated = missing.drop(start) + missing.take(start)
+            val candidates = rotated.groupBy { it.category.lowercase(Locale.ROOT) }.values.flatMap { it.take(3) }.take(24)
             if (missing.isNotEmpty()) prefs(context).edit().putInt("image_enrich_cursor", (start + candidates.size) % missing.size).apply()
             val enrichSemaphore = Semaphore(4)
             val extracted = coroutineScope {
