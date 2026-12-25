@@ -141,12 +141,19 @@ private fun EchoApp() {
     var editValue by remember { mutableStateOf("") }
     var topicError by remember { mutableStateOf("") }
     var notificationsEnabled by remember { mutableStateOf(NewsNotifications.isEnabled(context) && NewsNotifications.canPost(context)) }
+    var notificationStatus by remember { mutableStateOf("") }
     var backupStatus by remember { mutableStateOf("") }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val allowed = granted && NewsNotifications.canPost(context)
         notificationsEnabled = allowed
         NewsNotifications.setEnabled(context, allowed)
-        if (allowed) NewsNotifications.schedule(context) else NewsNotifications.cancel(context)
+        if (allowed) {
+            notificationStatus = "Daily checks are scheduled. ECHO will alert you when newly published stories arrive."
+            NewsNotifications.schedule(context)
+        } else {
+            notificationStatus = "Notification permission is not available. Check Android app notification settings."
+            NewsNotifications.cancel(context)
+        }
     }
     val backupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -277,6 +284,7 @@ private fun EchoApp() {
                     SettingsView(
                         topics = topics,
                         notificationsEnabled = notificationsEnabled,
+                        notificationStatus = notificationStatus,
                         backupStatus = backupStatus,
                         onBackup = { createExcelBackup() },
                         onNotificationToggle = { enabled ->
@@ -290,9 +298,10 @@ private fun EchoApp() {
                                 notificationsEnabled = false
                                 NewsNotifications.setEnabled(context, false)
                                 NewsNotifications.cancel(context)
-                                message = "Allow ECHO notifications in Android app settings, then enable them here."
+                                notificationStatus = "Notifications are blocked by Android. Allow them in ECHO app notification settings, then enable this switch again."
                             } else {
                                 notificationsEnabled = true
+                                notificationStatus = "Daily checks are scheduled. ECHO will alert you when newly published stories arrive."
                                 NewsNotifications.setEnabled(context, true)
                                 NewsNotifications.schedule(context)
                             }
@@ -770,6 +779,7 @@ private fun CollectionView(title: String, entries: List<NewsStory>, onBack: () -
 private fun SettingsView(
     topics: List<String>,
     notificationsEnabled: Boolean,
+    notificationStatus: String,
     backupStatus: String,
     onBackup: () -> Unit,
     onNotificationToggle: (Boolean) -> Unit,
@@ -795,6 +805,7 @@ private fun SettingsView(
                 Switch(checked = notificationsEnabled, onCheckedChange = onNotificationToggle)
             }
             Text("ECHO checks your selected topics once a day and only alerts when it finds new stories. Android notification permission is required.", color = Color(0xFFD6E0ED), fontSize = 11.sp, lineHeight = 16.sp)
+            if (notificationStatus.isNotBlank()) Text(notificationStatus, color = Color(0xFFB7D2FF), fontSize = 11.sp, lineHeight = 16.sp)
         }
         LazyColumn(Modifier.weight(1f).padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             item {

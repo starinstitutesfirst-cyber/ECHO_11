@@ -65,7 +65,9 @@ internal object NewsNotifications {
     }
 
     fun cancel(context: Context) {
-        WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+        val manager = WorkManager.getInstance(context)
+        manager.cancelUniqueWork(WORK_NAME)
+        manager.cancelUniqueWork(IMMEDIATE_WORK_NAME)
     }
 
     private fun createChannel(context: Context) {
