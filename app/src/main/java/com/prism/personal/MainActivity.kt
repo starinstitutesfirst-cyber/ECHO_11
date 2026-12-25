@@ -156,6 +156,23 @@ private fun EchoApp() {
             NewsNotifications.cancel(context)
         }
     }
+    var automaticBackupStatus by remember { mutableStateOf("") }
+    val backupFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) {
+            automaticBackupStatus = "Automatic backup setup cancelled."
+        } else {
+            runCatching {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                context.contentResolver.takePersistableUriPermission(uri, flags)
+                context.getSharedPreferences("echo_automatic_backup", Context.MODE_PRIVATE)
+                    .edit().putString("tree_uri", uri.toString()).apply()
+                NightlyExcelBackupWorker.schedule(context)
+                automaticBackupStatus = "Automatic Excel backup enabled · every night at 11:00 PM IST."
+            }.onFailure {
+                automaticBackupStatus = "Couldn't save folder access: ${it.message ?: "permission unavailable"}"
+            }
+        }
+    }
     val backupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     ) { uri ->
@@ -332,6 +349,12 @@ private fun EchoApp() {
                         notificationsEnabled = notificationsEnabled,
                         notificationStatus = notificationStatus,
                         backupStatus = backupStatus,
+                        automaticBackupStatus = automaticBackupStatus.ifBlank {
+                            context.getSharedPreferences("echo_automatic_backup", Context.MODE_PRIVATE)
+                                .getString("tree_uri", null)?.let { "Automatic Excel backup folder selected · 11:00 PM IST." }
+                                ?: "Choose a folder once to enable nightly Excel backups."
+                        },
+                        onChooseBackupFolder = { backupFolderLauncher.launch(null) },
                         onBackup = { createExcelBackup() },
                         onNotificationToggle = { enabled ->
                             if (!enabled) {
@@ -880,6 +903,8 @@ private fun SettingsView(
     notificationsEnabled: Boolean,
     notificationStatus: String,
     backupStatus: String,
+    automaticBackupStatus: String,
+    onChooseBackupFolder: () -> Unit,
     onBackup: () -> Unit,
     onNotificationToggle: (Boolean) -> Unit,
     onBack: () -> Unit,
@@ -913,8 +938,14 @@ private fun SettingsView(
                     Spacer(Modifier.height(5.dp))
                     Text("Export your news cache, saved stories, reading history, topics and app state to a workbook.", color = Color(0xFFE1E8F0), fontSize = 12.sp, lineHeight = 18.sp)
                     Spacer(Modifier.height(11.dp))
-                    Button(onClick = onBackup, colors = ButtonDefaults.buttonColors(containerColor = Blue, contentColor = Ink), shape = RoundedCornerShape(13.dp)) {
-                        Text("Export Excel backup", fontWeight = FontWeight.Bold)
+                    Button(onClick = onChooseBackupFolder, colors = ButtonDefaults.buttonColors(containerColor = Blue, contentColor = Ink), shape = RoundedCornerShape(13.dp)) {
+                        Text("Choose nightly backup folder", fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(7.dp))
+                    Text(automaticBackupStatus, color = Color(0xFFB7D2FF), fontSize = 11.sp, lineHeight = 16.sp)
+                    Spacer(Modifier.height(7.dp))
+                    Button(onClick = onBackup, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34465D), contentColor = Color.White), shape = RoundedCornerShape(13.dp)) {
+                        Text("Export Excel now", fontWeight = FontWeight.Bold)
                     }
                     if (backupStatus.isNotBlank()) {
                         Spacer(Modifier.height(7.dp))
