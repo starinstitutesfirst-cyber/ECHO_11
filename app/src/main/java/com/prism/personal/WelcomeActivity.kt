@@ -111,46 +111,72 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
             .verticalScroll(rememberScrollState()).padding(horizontal=17.dp,vertical=12.dp),
         verticalArrangement=Arrangement.spacedBy(13.dp)
     ) {
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("ECHO",color=Color.White,fontSize=27.sp,fontWeight=FontWeight.Black,letterSpacing=3.sp)
-                Text("CHENNAI · CITY INTELLIGENCE",color=Color(0xFF9FB4CF),fontSize=9.sp,letterSpacing=1.5.sp,fontWeight=FontWeight.Bold)
-            }
-            IconButton(onClick=refreshDashboard,enabled=!refreshing) {
-                if(refreshing) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp,color=Color(0xFFB9D2FF))
-                else Icon(Icons.Filled.Refresh,contentDescription="Refresh dashboard",tint=Color(0xFFB9D2FF))
-            }
-        }
-        Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF17283B)),shape=RoundedCornerShape(18.dp)) {
-            Column(Modifier.padding(horizontal=15.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                Text(chennaiGreeting(),color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)
-                Text("Your city has a million stories. We brought the numbers — and a little bit of the drama.",color=Color(0xFFC7D8ED),fontSize=11.sp,lineHeight=16.sp)
-            }
-        }
-        Box(Modifier.fillMaxWidth().height(278.dp).clip(RoundedCornerShape(25.dp))) {
-            EchoFallbackImage(heroBackdropKey,Modifier.fillMaxSize())
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x08071118),Color(0x70071118),Color(0xB8071118)))))
-            Column(Modifier.fillMaxSize().padding(18.dp),verticalArrangement=Arrangement.SpaceBetween) {
-                Row(verticalAlignment=Alignment.CenterVertically) {
-                    Icon(Icons.Filled.LocationCity,null,tint=Color(0xFFB9D2FF),modifier=Modifier.size(16.dp))
-                    Spacer(Modifier.width(7.dp))
-                    Text("CHENNAI, TAMIL NADU",color=Color.White,fontSize=10.sp,letterSpacing=1.2.sp,fontWeight=FontWeight.Bold)
-                    Spacer(Modifier.weight(1f))
-                    Text(currentDateLabel(),color=Color(0xFFD9E3F2),fontSize=10.sp)
+        Box(Modifier.fillMaxWidth().height(430.dp).clip(RoundedCornerShape(30.dp))) {
+            EchoFallbackImage(heroBackdropKey, Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(Color(0x18071118), Color(0x36071118), Color(0xD8071118))
+                )
+            ))
+            Column(
+                Modifier.fillMaxSize().padding(20.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f)) {
+                        Text("ECHO", color=Color.White, fontSize=29.sp, fontWeight=FontWeight.Black, letterSpacing=3.5.sp)
+                        Text("URBAN INTELLIGENCE", color=Color(0xFFDCE8F7), fontSize=9.sp, letterSpacing=2.sp, fontWeight=FontWeight.Bold)
+                    }
+                    Surface(color=Color(0xB817283B),shape=RoundedCornerShape(30.dp)) {
+                        Row(Modifier.padding(horizontal=11.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(Color(0xFF8FE0B2)))
+                            Spacer(Modifier.width(7.dp))
+                            Text("CHENNAI BRIEFING",color=Color.White,fontSize=9.sp,fontWeight=FontWeight.Bold,letterSpacing=0.6.sp)
+                        }
+                    }
                 }
-                Column(verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                    Text("Your city.",color=Color.White,fontSize=30.sp,fontWeight=FontWeight.Bold)
-                    Text("Measured in numbers.",color=Color(0xFFD6E4F8),fontSize=17.sp,fontWeight=FontWeight.Medium)
-                    Row(verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Text(temperature,color=Color.White,fontSize=43.sp,fontWeight=FontWeight.ExtraBold)
-                        Column(Modifier.padding(bottom=7.dp)) {
-                            Text("CURRENT TEMPERATURE",color=Color(0xFFCBDAEE),fontSize=9.sp,fontWeight=FontWeight.Bold,letterSpacing=0.8.sp)
-                            Text(data?.feelsLikeC?.let { "Feels like ${it.toInt()}°C" } ?: "Unavailable",color=Color(0xFFD6E4F8),fontSize=11.sp)
+                Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                    Text(currentDateLabel().uppercase(Locale.ENGLISH),color=Color(0xFFD6E4F8),fontSize=10.sp,fontWeight=FontWeight.Bold,letterSpacing=1.7.sp)
+                    Text(chennaiGreeting(),color=Color(0xFFE2EDFF),fontSize=14.sp,fontWeight=FontWeight.SemiBold)
+                    Text(
+                        "A city never\nstands still.",
+                        color=Color.White,fontSize=42.sp,lineHeight=46.sp,fontWeight=FontWeight.ExtraBold,
+                        letterSpacing=(-1.2).sp
+                    )
+                    Text(
+                        "Track the pulse of Chennai — its water, weather, air and the stories shaping tomorrow.",
+                        color=Color(0xFFE0E9F5),fontSize=13.sp,lineHeight=19.sp
+                    )
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(temperature,color=Color.White,fontSize=34.sp,fontWeight=FontWeight.ExtraBold)
+                            Text("CHENNAI · CURRENT TEMPERATURE",color=Color(0xFFD1DDF0),fontSize=8.sp,fontWeight=FontWeight.Bold,letterSpacing=0.7.sp)
+                        }
+                        Surface(
+                            color=Color(0xFFB9D2FF),shape=RoundedCornerShape(15.dp),
+                            modifier=Modifier.height(48.dp).widthIn(min=145.dp)
+                        ) {
+                            Row(Modifier.padding(horizontal=15.dp),verticalAlignment=Alignment.CenterVertically) {
+                                Text("EXPLORE ECHO",color=Color(0xFF09111C),fontSize=11.sp,fontWeight=FontWeight.ExtraBold,letterSpacing=0.6.sp)
+                                Spacer(Modifier.width(7.dp))
+                                Icon(Icons.Filled.ArrowForward,null,tint=Color(0xFF09111C),modifier=Modifier.size(17.dp))
+                            }
                         }
                     }
                 }
             }
+            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(30.dp)).background(Color.Transparent)
+                .then(Modifier)) {
+                androidx.compose.foundation.layout.Box(
+                    Modifier.align(Alignment.BottomEnd).padding(1.dp)
+                        .width(1.dp).height(1.dp)
+                )
+            }
         }
+        Text(
+            "YOUR DAILY CITY BRIEFING",
+            color=Color(0xFFB9D2FF),fontWeight=FontWeight.Bold,fontSize=10.sp,letterSpacing=1.6.sp
+        )
         Text("THE CITY AT A GLANCE",color=Color(0xFFB9D2FF),fontWeight=FontWeight.Bold,fontSize=10.sp,letterSpacing=1.4.sp)
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             CityMetricCard(Modifier.weight(1f),"MODELLED AQI",aqi,
