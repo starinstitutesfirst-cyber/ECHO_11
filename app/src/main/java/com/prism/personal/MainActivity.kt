@@ -158,6 +158,16 @@ private fun EchoApp() {
         }
     }
     var automaticBackupStatus by remember { mutableStateOf("") }
+    var displayImageFolderStatus by remember { mutableStateOf("") }
+    val displayImageFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                context.getSharedPreferences("echo_display_images", Context.MODE_PRIVATE).edit().putString("tree_uri", uri.toString()).apply()
+                displayImageFolderStatus = "Display image folder selected. ECHO will use its images offline."
+            }.onFailure { displayImageFolderStatus = "Could not access that folder: ${it.message ?: "permission unavailable"}" }
+        }
+    }
     val backupFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri == null) {
             automaticBackupStatus = "Automatic backup setup cancelled."
@@ -387,6 +397,14 @@ private fun EchoApp() {
                         notificationsEnabled = notificationsEnabled,
                         notificationStatus = notificationStatus,
                         backupStatus = backupStatus,
+                        displayImageFolderStatus = displayImageFolderStatus.ifBlank {
+                            context.getSharedPreferences("echo_display_images", Context.MODE_PRIVATE).getString("tree_uri", null)?.let { "A device folder is connected for offline display images." } ?: "No device image folder selected. ECHO is using its built-in backgrounds."
+                        },
+                        onChooseDisplayImageFolder = { displayImageFolderLauncher.launch(null) },
+                        onClearDisplayImageFolder = {
+                            context.getSharedPreferences("echo_display_images", Context.MODE_PRIVATE).edit().remove("tree_uri").apply()
+                            displayImageFolderStatus = "Using ECHO built-in backgrounds."
+                        },
                         automaticBackupStatus = automaticBackupStatus.ifBlank {
                             context.getSharedPreferences("echo_automatic_backup", Context.MODE_PRIVATE)
                                 .getString("tree_uri", null)?.let { "Automatic Excel backup folder selected · 11:00 PM IST." }
@@ -955,6 +973,9 @@ private fun SettingsView(
     notificationStatus: String,
     backupStatus: String,
     automaticBackupStatus: String,
+    displayImageFolderStatus: String,
+    onChooseDisplayImageFolder: () -> Unit,
+    onClearDisplayImageFolder: () -> Unit,
     onChooseBackupFolder: () -> Unit,
     onBackup: () -> Unit,
     onNotificationToggle: (Boolean) -> Unit,
@@ -1018,6 +1039,17 @@ private fun SettingsView(
                         }
                         Text("ECHO checks your selected topics every 30 minutes and puts up to six new headlines into one notification. Android may defer checks to protect battery life; notification permission is required.", color = Color(0xFFD6E0ED), fontSize = 11.sp, lineHeight = 16.sp)
                         if (notificationStatus.isNotBlank()) Text(notificationStatus, color = Color(0xFFB7D2FF), fontSize = 11.sp, lineHeight = 16.sp)
+                    }
+                }
+                item {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(16.dp)) {
+                        Text("Display images", color = Color(0xFFF8FAFF), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(5.dp))
+                        Text("Choose a folder on this device. ECHO will use its image files as offline editorial backgrounds. Add or delete images with your phone file manager; reopening ECHO refreshes the folder contents.", color = Color(0xFFE1E8F0), fontSize = 12.sp, lineHeight = 18.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Button(onClick = onChooseDisplayImageFolder, colors = ButtonDefaults.buttonColors(containerColor = Blue, contentColor = Ink), shape = RoundedCornerShape(13.dp)) { Text("Choose device image folder", fontWeight = FontWeight.Bold) }
+                        Text(displayImageFolderStatus, color = Color(0xFFB7D2FF), fontSize = 11.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 7.dp))
+                        TextButton(onClick = onClearDisplayImageFolder) { Text("Use built-in backgrounds", color = Color(0xFFE1E8F0)) }
                     }
                 }
                 item {
