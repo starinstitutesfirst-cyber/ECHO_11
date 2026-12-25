@@ -65,6 +65,7 @@ class WelcomeActivity : ComponentActivity() {
 @Composable
 private fun ChennaiHomeScreen(onEnter:()->Unit) {
     val context=LocalContext.current
+    val uriHandler=LocalUriHandler.current
     val scope=rememberCoroutineScope()
     var snapshot by remember { mutableStateOf(ChennaiDashboardRepository.readCache(context)) }
     var refreshing by remember { mutableStateOf(false) }
@@ -152,7 +153,7 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
 
         Row(verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("CITY SNAPSHOT",color=blue,fontSize=11.sp,fontWeight=FontWeight.Bold,letterSpacing=1.7.sp)
+                Text("CITY SNAPSHOT · CHENNAI CENTRAL PHOTO: SAMEER2905 / CC BY-SA 4.0",modifier=Modifier.clickable { runCatching { uriHandler.openUri("https://commons.wikimedia.org/wiki/File:Chennai_Central_(Front_Entrance_at_Night_time).jpg") } },color=blue,fontSize=9.sp,fontWeight=FontWeight.Bold,letterSpacing=1.1.sp)
                 Text("Key indicators · Chennai",color=muted,fontSize=10.sp)
             }
             IconButton(onClick={ refreshDashboard() },enabled=!refreshing) {
