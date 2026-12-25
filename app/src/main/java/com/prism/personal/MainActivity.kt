@@ -216,7 +216,7 @@ private fun EchoApp() {
                 val additions = topicStories(source = mergedStories, topic = selectedTopic).filterNot { isStoryViewed(it, viewed) }.map { it.feedId() }.filter { it !in known }
                 sequence = sequence + additions
                 if (sequence.isEmpty()) sequence = topicStories(source = mergedStories).filterNot { isStoryViewed(it, viewed) }.map { it.feedId() }
-                if (mergedStories.none { it.isFreshForUi() && (selectedTopic == "All" || it.category.equals(selectedTopic, true)) }) {
+                if (mergedStories.none { it.isFreshForUi() && (it.category.equals(selectedTopic, true)) }) {
                     message = NewsRepository.lastRefreshStatus(context).ifBlank { "No qualifying stories were found in the last 48 hours. Refresh to try the sources again." }
                 }
             } catch (_: Exception) {
