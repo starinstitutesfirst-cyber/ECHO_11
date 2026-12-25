@@ -608,29 +608,51 @@ internal object NewsRepository {
      */
     private fun isRelevantToTopic(story: NewsStory): Boolean {
         val topic = story.category.trim().lowercase(Locale.ROOT)
-        val transportTopic = listOf("transport", "mobility", "traffic", "transit", "road")
-            .any { topic.contains(it) }
-        if (!transportTopic) return true
-
         val text = "${story.title} ${story.teaser}".lowercase(Locale.ROOT)
-            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
-            .trim()
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
         if (text.isBlank()) return false
-
-        val mobilityTerms = listOf(
+        fun matches(vararg terms: String): Boolean = terms.any { term ->
+            val needle = term.lowercase(Locale.ROOT)
+            if (needle.contains(' ')) text.contains(needle)
+            else Regex("(^| )${Regex.escape(needle)}( |$)").containsMatchIn(text)
+        }
+        val transportTopic = listOf("transport", "mobility", "traffic", "transit", "road").any { topic.contains(it) }
+        if (transportTopic) return matches(
             "transport", "transportation", "mobility", "public transport", "public transit",
             "transit", "commute", "commuter", "traffic", "congestion", "road", "roads",
-            "highway", "expressway", "motorway", "bridge", "flyover", "underpass",
-            "railway", "rail", "train", "metro", "subway", "tram", "bus", "buses",
-            "bus route", "bus service", "rail service", "station", "airport", "aviation",
-            "port", "shipping", "ferry", "cycling", "cyclist", "pedestrian", "footpath",
-            "sidewalk", "walkability", "parking", "toll", "vehicle", "vehicles", "freight",
-            "logistics", "road safety", "crash", "collision", "accident", "roadwork", "roadworks", "pothole", "lane", "intersection", "signal", "tunnel", "route", "fare", "ticket", "last mile", "first mile", "multimodal"
+            "highway", "expressway", "motorway", "bridge", "flyover", "underpass", "railway",
+            "rail", "train", "metro", "subway", "tram", "bus", "buses", "bus route",
+            "bus service", "station", "airport", "aviation", "port", "shipping", "ferry",
+            "cycling", "cyclist", "pedestrian", "footpath", "sidewalk", "walkability",
+            "parking", "toll", "vehicle", "freight", "logistics", "road safety", "crash",
+            "collision", "accident", "roadwork", "pothole", "lane", "intersection", "signal",
+            "route", "fare", "ticket", "last mile", "first mile", "multimodal"
         )
-        return mobilityTerms.any { term ->
-            if (term.contains(' ')) text.contains(term)
-            else Regex("(^| )${Regex.escape(term)}( |$)").containsMatchIn(text)
-        }
+        val urbanTopic = listOf("urban", "planning", "city planning", "regional planning").any { topic.contains(it) }
+        if (urbanTopic) return matches(
+            "urban", "urban planning", "city planning", "town planning", "regional planning",
+            "master plan", "land use", "zoning", "urban design", "city development",
+            "municipal", "municipality", "metropolitan", "smart city", "housing policy",
+            "affordable housing", "slum", "informal settlement", "public space", "public realm",
+            "streetscape", "street design", "urban infrastructure", "stormwater", "drainage",
+            "sewerage", "solid waste", "water supply", "urban heat", "city resilience",
+            "urban sprawl", "densification", "transit oriented", "walkability", "mixed use",
+            "development plan", "land pooling", "building regulations", "planning authority"
+        )
+        val architectureTopic = listOf("architecture", "architectural", "building design").any { topic.contains(it) }
+        if (architectureTopic) return matches(
+            "architecture", "architectural", "architect", "building design", "built environment",
+            "building construction", "facade", "structural design", "heritage conservation",
+            "adaptive reuse", "interior architecture", "landscape architecture", "architectural design"
+        )
+        val climateTopic = listOf("climate", "environment", "sustainability").any { topic.contains(it) }
+        if (climateTopic) return matches(
+            "climate", "climate change", "global warming", "emission", "carbon", "renewable",
+            "air pollution", "pollution", "biodiversity", "conservation", "sustainability",
+            "extreme heat", "flood", "drought", "sea level", "environment", "ecosystem"
+        )
+        // Broad geography/news topics intentionally remain broad; specialist topics do not.
+        return true
     }
 
     private data class Feed(val topic: String, val url: String, val trustRssImages: Boolean)

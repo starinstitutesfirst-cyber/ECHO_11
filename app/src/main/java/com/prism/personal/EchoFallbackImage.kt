@@ -18,10 +18,15 @@ internal fun EchoFallbackImage(storyKey:String, modifier:Modifier=Modifier) {
     val tileIndex=remember(storyKey) { Random.nextInt(8) }
     val tile=remember(context,tileIndex) {
         runCatching {
-            val sheet=BitmapFactory.decodeResource(context.resources,R.drawable.echo_urban_fallbacks)
+            val options=BitmapFactory.Options().apply { inScaled=false; inPreferredConfig=Bitmap.Config.RGB_565 }
+            val sheet=BitmapFactory.decodeResource(context.resources,R.drawable.echo_urban_fallbacks,options)
+                ?: error("Bundled urban photo sheet could not be decoded")
             val tw=sheet.width/4
             val th=sheet.height/2
-            Bitmap.createBitmap(sheet,(tileIndex%4)*tw,(tileIndex/4)*th,tw,th).also { sheet.recycle() }.asImageBitmap()
+            check(tw>0 && th>0) { "Bundled urban photo sheet has invalid dimensions" }
+            val crop=Bitmap.createBitmap(sheet,(tileIndex%4)*tw,(tileIndex/4)*th,tw,th)
+            sheet.recycle()
+            crop.asImageBitmap()
         }.getOrNull()
     }
     if(tile!=null) Image(bitmap=tile,contentDescription="Dark urban editorial photograph",modifier=modifier,contentScale=ContentScale.Crop)

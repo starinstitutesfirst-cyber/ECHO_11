@@ -11,6 +11,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 data class ReservoirSnapshot(val name: String, val storageMcft: Double?, val capacityMcft: Double?, val fullnessPct: Double?)
+data class CatchmentRainfallSnapshot(val name: String, val status: String?, val anomalyPct: Double?)
 
 data class ChennaiDashboardSnapshot(
     val temperatureC: Double? = null,
@@ -28,6 +29,8 @@ data class ChennaiDashboardSnapshot(
     val reservoirFullnessPct: Double? = null,
     val waterDaysWorstCase: Double? = null,
     val rain30DaysMm: Double? = null,
+    val catchmentRainfall: List<CatchmentRainfallSnapshot> = emptyList(),
+    val catchmentRainfallDate: String? = null,
     val reservoirs: List<ReservoirSnapshot> = emptyList(),
     val reservoirDataDate: String? = null,
     val checkedAt: Long = 0L,
@@ -42,7 +45,8 @@ internal object ChennaiDashboardRepository {
     private data class AirValues(val aqi: Int?, val pm25: Double?, val pm10: Double?, val time: String?)
     private data class WaterValues(
         val storage: Double?, val capacity: Double?, val fullnessPct: Double?, val daysWorstCase: Double?,
-        val rain30Days: Double?, val reservoirs: List<ReservoirSnapshot>, val dataDate: String?
+        val rain30Days: Double?, val catchmentRainfall: List<CatchmentRainfallSnapshot>,
+        val catchmentRainfallDate: String?, val reservoirs: List<ReservoirSnapshot>, val dataDate: String?
     )
 
     suspend fun refresh(context: Context): ChennaiDashboardSnapshot = withContext(Dispatchers.IO) {
@@ -71,6 +75,8 @@ internal object ChennaiDashboardRepository {
                 reservoirFullnessPct = water?.fullnessPct ?: old?.reservoirFullnessPct,
                 waterDaysWorstCase = water?.daysWorstCase ?: old?.waterDaysWorstCase,
                 rain30DaysMm = water?.rain30Days ?: old?.rain30DaysMm,
+                catchmentRainfall = water?.catchmentRainfall?.takeIf { it.any { row -> row.anomalyPct != null || row.status != null } } ?: old?.catchmentRainfall.orEmpty(),
+                catchmentRainfallDate = water?.catchmentRainfallDate ?: old?.catchmentRainfallDate,
                 reservoirs = water?.reservoirs?.takeIf { list -> list.any { it.storageMcft != null } } ?: old?.reservoirs.orEmpty(),
                 reservoirDataDate = water?.dataDate ?: old?.reservoirDataDate,
                 checkedAt = System.currentTimeMillis(),
@@ -100,7 +106,13 @@ internal object ChennaiDashboardRepository {
             pm10=json.numberOrNull("pm10"), airTime=json.stringOrNull("airTime"),
             reservoirStorageMcft=json.numberOrNull("reservoirStorageMcft"), reservoirCapacityMcft=json.numberOrNull("reservoirCapacityMcft"),
             reservoirFullnessPct=json.numberOrNull("reservoirFullnessPct"), waterDaysWorstCase=json.numberOrNull("waterDaysWorstCase"),
-            rain30DaysMm=json.numberOrNull("rain30DaysMm"), reservoirs=reservoirs, reservoirDataDate=json.stringOrNull("reservoirDataDate"),
+            rain30DaysMm=json.numberOrNull("rain30DaysMm"),
+            catchmentRainfall=run {
+                val rows=json.optJSONArray("catchmentRainfall") ?: JSONArray()
+                (0 until rows.length()).mapNotNull { i -> rows.optJSONObject(i)?.let { CatchmentRainfallSnapshot(it.optString("name"),it.stringOrNull("status"),it.numberOrNull("anomalyPct")) } }
+            },
+            catchmentRainfallDate=json.stringOrNull("catchmentRainfallDate"),
+            reservoirs=reservoirs, reservoirDataDate=json.stringOrNull("reservoirDataDate"),
             checkedAt=json.optLong("checkedAt"), sourceErrors=buildList {
                 val errors=json.optJSONArray("sourceErrors") ?: JSONArray()
                 for(i in 0 until errors.length()) add(errors.optString(i))
@@ -117,7 +129,10 @@ internal object ChennaiDashboardRepository {
             put("airTime",value.airTime.jsonValue()); put("reservoirStorageMcft",value.reservoirStorageMcft.jsonValue())
             put("reservoirCapacityMcft",value.reservoirCapacityMcft.jsonValue()); put("reservoirFullnessPct",value.reservoirFullnessPct.jsonValue())
             put("waterDaysWorstCase",value.waterDaysWorstCase.jsonValue()); put("rain30DaysMm",value.rain30DaysMm.jsonValue())
-            put("reservoirDataDate",value.reservoirDataDate.jsonValue()); put("checkedAt",value.checkedAt)
+            put("reservoirDataDate",value.reservoirDataDate.jsonValue()); put("catchmentRainfallDate",value.catchmentRainfallDate.jsonValue()); put("checkedAt",value.checkedAt)
+            put("catchmentRainfall",JSONArray().apply { value.catchmentRainfall.forEach { row -> put(JSONObject().apply {
+                put("name",row.name); put("status",row.status.jsonValue()); put("anomalyPct",row.anomalyPct.jsonValue())
+            }) } })
             put("sourceErrors",JSONArray(value.sourceErrors))
             put("reservoirs",JSONArray().apply {
                 value.reservoirs.forEach { r -> put(JSONObject().apply {
@@ -155,12 +170,21 @@ internal object ChennaiDashboardRepository {
             return (0 until rows.length()).asSequence().mapNotNull { rows.optJSONObject(it) }.firstOrNull { it.optString("id")==id }
         }
         val reservoirFact=fact("reservoir-today")
-        val rainFact=fact("rainfall-last-30d")
+        // Catchment rainfall is published in the rendered Chennai dashboard, not reliably in the facts API.
+
         val storage=reservoirFact?.optString("value")?.toCleanNumber()
         val unit=reservoirFact?.optString("unit").orEmpty()
         val fullness=Regex("(?i)\\(?\\s*([0-9]+(?:\\.[0-9]+)?)\\s*%").find(unit)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
         val capacity=Regex("(?i)of\\s+([0-9,]+(?:\\.[0-9]+)?)\\s*MCFT").find(unit)?.groupValues?.getOrNull(1)?.toCleanNumber()
-        val rainfall=rainFact?.optString("value")?.toCleanNumber()
+        val rainfall:Double? = null
+        val rainfallNames=listOf("Chembarambakkam","Red Hills (Puzhal)","Poondi","Cholavaram")
+        val rainfallRows=rainfallNames.map { name ->
+            val at=pageText.indexOf(name, pageText.indexOf("Catchment Rainfall Context", ignoreCase=true).coerceAtLeast(0), ignoreCase=true)
+            val snippet=if(at<0) "" else pageText.substring(at+name.length,minOf(pageText.length,at+name.length+100))
+            val match=Regex("(?i)(well below|below|near normal|above|well above)\\s*-?\\s*([0-9]+(?:\\.[0-9]+)?)?\\s*%?").find(snippet)
+            CatchmentRainfallSnapshot(name,match?.groupValues?.getOrNull(1)?.replace(Regex("\\s+")," ")?.lowercase(),match?.groupValues?.getOrNull(2)?.toDoubleOrNull())
+        }
+        val rainfallDate=Regex("(?i)Catchment rainfall through\\s+([^.(]+)\\s*\\(30-day window\\)").find(pageText)?.groupValues?.getOrNull(1)?.trim()
         val dataDate=reservoirFact?.optString("data_date")?.takeIf { it.isNotBlank() && it!="null" }
             ?: Regex("(?i)(?:Reading of|Updated)\\s+([0-9]{1,2}\\s+[A-Za-z]{3,}\\s+[0-9]{4})").find(pageText)?.groupValues?.getOrNull(1)
         val days=Regex("(?i)Worst\\s+case\\s*\\(no\\s+rain\\)\\s*:?\\s*([0-9,]+(?:\\.[0-9]+)?)\\s*days?")
@@ -180,8 +204,8 @@ internal object ChennaiDashboardRepository {
         val totalStorage=storage ?: parsedStorage
         val totalCapacity=capacity ?: parsedCapacity
         val fullnessPct=fullness ?: if(totalStorage!=null && totalCapacity!=null && totalCapacity>0) totalStorage*100.0/totalCapacity else null
-        if(totalStorage==null && days==null && rainfall==null && reservoirs.none { it.storageMcft!=null }) error("No readable Chennai water data returned")
-        WaterValues(totalStorage,totalCapacity,fullnessPct,days,rainfall,reservoirs,dataDate)
+        if(totalStorage==null && days==null && rainfall==null && reservoirs.none { it.storageMcft!=null } && rainfallRows.none { it.status!=null || it.anomalyPct!=null }) error("No readable Chennai water data returned")
+        WaterValues(totalStorage,totalCapacity,fullnessPct,days,rainfall,rainfallRows,rainfallDate,reservoirs,dataDate)
     }
 
     private fun httpGet(address:String):String {

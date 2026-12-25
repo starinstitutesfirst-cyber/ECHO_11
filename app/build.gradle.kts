@@ -12,8 +12,8 @@ android {
         applicationId = "com.prism.personal"
         minSdk = 26
         targetSdk = 35
-        versionCode = 31
-        versionName = "12.7"
+        versionCode = 38
+        versionName = "12.15"
     }
 
     buildFeatures { compose = true }

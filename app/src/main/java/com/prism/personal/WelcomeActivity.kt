@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
 import java.text.SimpleDateFormat
@@ -81,21 +83,28 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
         }
     }
     LaunchedEffect(Unit) {
+        // All welcome-page refreshes are best-effort. Navigation never waits for feeds.
         refreshDashboard()
+        headlineStories = NewsRepository.loadCache(context)
+            .sortedByDescending { it.publishedAt ?: 0L }.take(4)
+        newsLoading = false
+        newsStatus = if (headlineStories.isEmpty()) "Your briefing will load inside ECHO."
+            else "${headlineStories.size} saved headlines ready"
         scope.launch {
-            try {
-                val loaded = withContext(Dispatchers.IO) {
-                    val cached = NewsRepository.loadCache(context)
-                    if (NewsRepository.hasRecentRefresh(context)) cached
+            val refreshed = withTimeoutOrNull(20_000L) {
+                withContext(Dispatchers.IO) {
+                    if (NewsRepository.hasRecentRefresh(context)) NewsRepository.loadCache(context)
                     else NewsRepository.refresh(context, NewsRepository.loadTopics(context), resolveImages = false)
                 }
-                headlineStories = loaded.sortedByDescending { it.publishedAt ?: 0L }.take(4)
-                val counts = loaded.groupingBy { it.category }.eachCount()
+            }
+            if (refreshed != null) {
+                headlineStories = refreshed.sortedByDescending { it.publishedAt ?: 0L }.take(4)
+                val counts = refreshed.groupingBy { it.category }.eachCount()
                 val readyTopics = counts.count { it.value >= 30 }
-                newsStatus = "${loaded.size} recent stories cached · $readyTopics topics already have 30+"
-            } catch (_: Exception) {
-                newsStatus = "Saved headlines remain available; refresh again in Discover."
-            } finally { newsLoading = false }
+                newsStatus = "${refreshed.size} recent stories · $readyTopics topics with 30+"
+            } else {
+                newsStatus = "Some feeds are taking longer. Open ECHO to read available stories."
+            }
         }
     }
 
@@ -111,57 +120,76 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
             .verticalScroll(rememberScrollState()).padding(horizontal=17.dp,vertical=12.dp),
         verticalArrangement=Arrangement.spacedBy(13.dp)
     ) {
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("ECHO",color=Color.White,fontSize=27.sp,fontWeight=FontWeight.Black,letterSpacing=3.sp)
-                Text("CHENNAI · CITY INTELLIGENCE",color=Color(0xFF9FB4CF),fontSize=9.sp,letterSpacing=1.5.sp,fontWeight=FontWeight.Bold)
-            }
-            IconButton(onClick=refreshDashboard,enabled=!refreshing) {
-                if(refreshing) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp,color=Color(0xFFB9D2FF))
-                else Icon(Icons.Filled.Refresh,contentDescription="Refresh dashboard",tint=Color(0xFFB9D2FF))
-            }
-        }
-        Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF17283B)),shape=RoundedCornerShape(18.dp)) {
-            Column(Modifier.padding(horizontal=15.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                Text(chennaiGreeting(),color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)
-                Text("Your city has a million stories. We brought the numbers — and a little bit of the drama.",color=Color(0xFFC7D8ED),fontSize=11.sp,lineHeight=16.sp)
-            }
-        }
-        Box(Modifier.fillMaxWidth().height(248.dp).clip(RoundedCornerShape(25.dp))) {
-            EchoFallbackImage(heroBackdropKey,Modifier.fillMaxSize())
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x18071118),Color(0xD9071118),Color(0xF5071118)))))
-            Column(Modifier.fillMaxSize().padding(18.dp),verticalArrangement=Arrangement.SpaceBetween) {
-                Row(verticalAlignment=Alignment.CenterVertically) {
-                    Icon(Icons.Filled.LocationCity,null,tint=Color(0xFFB9D2FF),modifier=Modifier.size(16.dp))
-                    Spacer(Modifier.width(7.dp))
-                    Text("CHENNAI, TAMIL NADU",color=Color.White,fontSize=10.sp,letterSpacing=1.2.sp,fontWeight=FontWeight.Bold)
-                    Spacer(Modifier.weight(1f))
-                    Text(currentDateLabel(),color=Color(0xFFD9E3F2),fontSize=10.sp)
+        Box(Modifier.fillMaxWidth().height(520.dp).clip(RoundedCornerShape(30.dp))) {
+            EchoFallbackImage(heroBackdropKey, Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(Color(0x18071118), Color(0x36071118), Color(0xD8071118))
+                )
+            ))
+            Column(
+                Modifier.fillMaxSize().padding(20.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f)) {
+                        Text("ECHO", color=Color.White, fontSize=29.sp, fontWeight=FontWeight.Black, letterSpacing=3.5.sp)
+                        Text("URBAN INTELLIGENCE", color=Color(0xFFDCE8F7), fontSize=9.sp, letterSpacing=2.sp, fontWeight=FontWeight.Bold)
+                    }
+                    Surface(color=Color(0xB817283B),shape=RoundedCornerShape(30.dp)) {
+                        Row(Modifier.padding(horizontal=11.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(Color(0xFF8FE0B2)))
+                            Spacer(Modifier.width(7.dp))
+                            Text("CHENNAI BRIEFING",color=Color.White,fontSize=9.sp,fontWeight=FontWeight.Bold,letterSpacing=0.6.sp)
+                        }
+                    }
                 }
-                Column(verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                    Text("Your city.",color=Color.White,fontSize=30.sp,fontWeight=FontWeight.Bold)
-                    Text("Measured in numbers.",color=Color(0xFFD6E4F8),fontSize=17.sp,fontWeight=FontWeight.Medium)
-                    Row(verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Text(temperature,color=Color.White,fontSize=43.sp,fontWeight=FontWeight.ExtraBold)
-                        Column(Modifier.padding(bottom=7.dp)) {
-                            Text("CURRENT TEMPERATURE",color=Color(0xFFCBDAEE),fontSize=9.sp,fontWeight=FontWeight.Bold,letterSpacing=0.8.sp)
-                            Text(data?.feelsLikeC?.let { "Feels like ${it.toInt()}°C" } ?: "Weather model · Chennai",color=Color(0xFFD6E4F8),fontSize=11.sp)
+                Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                    Text(currentDateLabel().uppercase(Locale.ENGLISH),color=Color(0xFFD6E4F8),fontSize=10.sp,fontWeight=FontWeight.Bold,letterSpacing=1.7.sp)
+                    Text(chennaiGreeting(),color=Color(0xFFE2EDFF),fontSize=14.sp,fontWeight=FontWeight.SemiBold)
+                    Text(
+                        "A city never\nstands still.",
+                        color=Color.White,fontSize=42.sp,lineHeight=46.sp,fontWeight=FontWeight.ExtraBold,
+                        letterSpacing=(-1.2).sp
+                    )
+                    Text(
+                        "Track the pulse of Chennai — its water, weather, air and the stories shaping tomorrow.",
+                        color=Color(0xFFE0E9F5),fontSize=13.sp,lineHeight=19.sp
+                    )
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(temperature,color=Color.White,fontSize=34.sp,fontWeight=FontWeight.ExtraBold)
+                            Text("CHENNAI · CURRENT TEMPERATURE",color=Color(0xFFD1DDF0),fontSize=8.sp,fontWeight=FontWeight.Bold,letterSpacing=0.7.sp)
+                        }
+                        Surface(
+                            color=Color(0xFFB9D2FF),shape=RoundedCornerShape(15.dp),
+                            modifier=Modifier.height(48.dp).widthIn(min=145.dp).clickable { onEnter() }
+                        ) {
+                            Row(Modifier.padding(horizontal=15.dp),verticalAlignment=Alignment.CenterVertically) {
+                                Text("EXPLORE ECHO",color=Color(0xFF09111C),fontSize=11.sp,fontWeight=FontWeight.ExtraBold,letterSpacing=0.6.sp)
+                                Spacer(Modifier.width(7.dp))
+                                Icon(Icons.Filled.ArrowForward,null,tint=Color(0xFF09111C),modifier=Modifier.size(17.dp))
+                            }
                         }
                     }
                 }
             }
         }
+        Text(
+            "YOUR DAILY CITY BRIEFING",
+            color=Color(0xFFB9D2FF),fontWeight=FontWeight.Bold,fontSize=10.sp,letterSpacing=1.6.sp
+        )
         Text("THE CITY AT A GLANCE",color=Color(0xFFB9D2FF),fontWeight=FontWeight.Bold,fontSize=10.sp,letterSpacing=1.4.sp)
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             CityMetricCard(Modifier.weight(1f),"MODELLED AQI",aqi,
-                data?.pm25?.let { "PM2.5 ${formatOne(it)} µg/m³" } ?: "CAMS model · US scale",Icons.Filled.Air)
+                data?.pm25?.let { "PM2.5 ${formatOne(it)} µg/m³" } ?: "PM2.5 unavailable",Icons.Filled.Air)
             CityMetricCard(Modifier.weight(1f),"RESERVOIR STORAGE",storage,
-                if(data?.reservoirFullnessPct!=null) "$fullness of $capacity MCFT" else "Six Chennai reservoirs",Icons.Filled.WaterDrop)
+                if(data?.reservoirFullnessPct!=null) "$fullness of $capacity MCFT" else "Unavailable",Icons.Filled.WaterDrop)
         }
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             CityMetricCard(Modifier.weight(1f),"WATER RUNWAY",
                 data?.waterDaysWorstCase?.let { "${formatCompact(it)} days" } ?: "—",
-                "Worst-case · no-rain scenario",Icons.Filled.Cloud)
+                if(data?.waterDaysWorstCase!=null) "Worst-case · no-rain scenario" else "Unavailable",Icons.Filled.Cloud)
             CityMetricCard(Modifier.weight(1f),"RAINFALL · 30 DAYS",
                 data?.rain30DaysMm?.let { "${formatOne(it)} mm" } ?: "—",
                 "Neer Vazhvu published data",Icons.Filled.WbSunny)
@@ -233,18 +261,41 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
         }
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF142033)),shape=RoundedCornerShape(20.dp)) {
             Column(Modifier.padding(15.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                Text("DAILY CITY DATA WATCH",color=Color(0xFFB9D2FF),fontSize=12.sp,fontWeight=FontWeight.Bold,letterSpacing=1.1.sp)
-                Text("A planning-oriented feed guide: live and daily indicators first, with slower datasets clearly labelled.",color=Color(0xFF91A6C1),fontSize=10.sp,lineHeight=15.sp)
-                CityDataFeedRow("Weather & rainfall","Temperature, feels-like, humidity, wind and precipitation","Open-Meteo","Hourly / near-live","LIVE")
-                CityDataFeedRow("Air pollution","AQI, PM2.5 and PM10 (modelled)","Open-Meteo Air Quality · CAMS","Hourly / model update","LIVE")
-                CityDataFeedRow("Reservoir storage","Six-reservoir storage, capacity and fullness","Neer Vazhvu · CMWSSB","Daily publication","DAILY")
-                CityDataFeedRow("30-day rainfall","Rolling rainfall accumulation","Neer Vazhvu","Daily publication","DAILY")
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("CHENNAI CATCHMENT RAINFALL",color=Color.White,fontSize=13.sp,fontWeight=FontWeight.Bold,letterSpacing=0.8.sp)
+                        Text("30-day rainfall anomaly against seasonal normal",color=Color(0xFF91A6C1),fontSize=10.sp)
+                    }
+                    Text(data?.catchmentRainfallDate ?: "—",color=Color(0xFFB9D2FF),fontSize=9.sp)
+                }
+                val rainRows=data?.catchmentRainfall.orEmpty()
+                if(rainRows.isEmpty()) {
+                    Text("Unavailable",color=Color(0xFFFFC58E),fontSize=17.sp,fontWeight=FontWeight.Bold)
+                    Text("Neer Vazhvu catchment rainfall reading could not be parsed. Refresh to retry.",color=Color(0xFF91A6C1),fontSize=10.sp,lineHeight=14.sp)
+                } else {
+                    rainRows.forEach { rain ->
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Text(rain.name,color=Color(0xFFE5ECF7),fontSize=11.sp,modifier=Modifier.weight(1f))
+                            Text(
+                                listOfNotNull(rain.status?.replaceFirstChar { it.uppercase() },rain.anomalyPct?.let { "${formatOne(kotlin.math.abs(it))}%" }).joinToString(" · ").ifBlank { "Unavailable" },
+                                color=when {
+                                    rain.status?.contains("below",true)==true -> Color(0xFFFFC58E)
+                                    rain.status?.contains("above",true)==true -> Color(0xFF8FE0B2)
+                                    else -> Color(0xFFB9D2FF)
+                                },fontSize=11.sp,fontWeight=FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
                 HorizontalDivider(color=Color(0xFF2A3B52))
-                CityDataFeedRow("Metro operations","Line status and service advisories; daily ridership feed not connected","Chennai Metro Rail","As announced","PERIODIC")
-                CityDataFeedRow("MTC network","Routes and service notices; live vehicle positions not connected","MTC / Reclaim City API","API access required","NOT CONNECTED")
-                CityDataFeedRow("Traffic speeds & incidents","Road-segment speeds and incident observations","No verified citywide daily feed connected","Availability varies","NOT CONNECTED")
-                CityDataFeedRow("Road safety & crime","Accident and crime aggregates for planning context","Official police / NCRB publications","Periodic, not daily","PERIODIC")
-                Text("ECHO does not invent missing observations. A feed marked NOT CONNECTED is a future integration candidate, not data currently displayed.",color=Color(0xFF91A6C1),fontSize=9.sp,lineHeight=14.sp)
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Text("Current precipitation",color=Color(0xFFB8C7DB),fontSize=11.sp,modifier=Modifier.weight(1f))
+                    Text(data?.rainNowMm?.let { "${formatOne(it)} mm" } ?: "Unavailable",color=Color.White,fontSize=13.sp,fontWeight=FontWeight.Bold)
+                }
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Text("30-day rainfall total",color=Color(0xFFB8C7DB),fontSize=11.sp,modifier=Modifier.weight(1f))
+                    Text(data?.rain30DaysMm?.let { "${formatOne(it)} mm" } ?: "Not published as a citywide total",color=Color(0xFF91A6C1),fontSize=10.sp,fontWeight=FontWeight.Medium)
+                }
             }
         }
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF142033)),shape=RoundedCornerShape(19.dp)) {
