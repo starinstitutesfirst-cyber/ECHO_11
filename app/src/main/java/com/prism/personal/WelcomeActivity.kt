@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
@@ -169,16 +170,16 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             CityMetricCard(Modifier.weight(1f),"WATER RUNWAY",
                 data?.waterDaysWorstCase?.let { "${formatCompact(it)} days" } ?: "—",
-                "Worst-case · no-rain scenario",Icons.Filled.Cloud)
+                "Worst-case · no-rain scenario",Icons.Filled.Cloud,"https://www.neervazhvu.org/chennai")
             CityMetricCard(Modifier.weight(1f),"RAINFALL · 30 DAYS",
                 data?.rain30DaysMm?.let { "${formatOne(it)} mm" } ?: "—",
-                data?.catchmentRainfallDate?.let { "Catchment reading · $it" } ?: "Neer Vazhvu published data",Icons.Filled.WbSunny)
+                data?.catchmentRainfallDate?.let { "Catchment reading · $it" } ?: "Neer Vazhvu published data",Icons.Filled.WbSunny,"https://www.neervazhvu.org/chennai")
         }
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             CityMetricCard(Modifier.weight(1f),"HUMIDITY",data?.humidityPct?.let { "$it%" } ?: "—",
-                "Relative humidity",Icons.Filled.Cloud)
+                "Relative humidity",Icons.Filled.Cloud,"https://open-meteo.com/en/docs")
             CityMetricCard(Modifier.weight(1f),"WIND SPEED",data?.windKmh?.let { "${formatOne(it)} km/h" } ?: "—",
-                data?.rainNowMm?.let { "Precipitation · ${formatOne(it)} mm" } ?: "Current conditions",Icons.Filled.Air)
+                data?.rainNowMm?.let { "Precipitation · ${formatOne(it)} mm" } ?: "Current conditions",Icons.Filled.Air,"https://open-meteo.com/en/docs")
         }
 
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(22.dp)) {
@@ -285,8 +286,9 @@ private fun CityDataFeedRow(title:String,detail:String,source:String,cadence:Str
 }
 
 @Composable
-private fun CityMetricCard(modifier:Modifier,label:String,value:String,detail:String,icon:ImageVector) {
-    Card(modifier.heightIn(min=123.dp),colors=CardDefaults.cardColors(containerColor=Color(0xFF142033)),shape=RoundedCornerShape(18.dp)) {
+private fun CityMetricCard(modifier:Modifier,label:String,value:String,detail:String,icon:ImageVector,sourceUrl:String) {
+    val uriHandler=LocalUriHandler.current
+    Card(modifier.heightIn(min=123.dp).clickable { runCatching { uriHandler.openUri(sourceUrl) } },colors=CardDefaults.cardColors(containerColor=Color(0xFF142033)),shape=RoundedCornerShape(18.dp)) {
         Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Icon(icon,null,tint=Color(0xFFB9D2FF),modifier=Modifier.size(15.dp)); Spacer(Modifier.width(6.dp))
