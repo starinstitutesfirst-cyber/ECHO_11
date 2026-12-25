@@ -192,7 +192,7 @@ internal object ChennaiDashboardRepository {
             setRequestProperty("Accept-Language","en-IN,en;q=0.9")
         }
         try {
-            if(c.responseCode !in 200..299) throw java.io.IOException("HTTP \${c.responseCode}")
+            if(c.responseCode !in 200..299) throw java.io.IOException("HTTP ${c.responseCode}")
             return c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().take(2_000_000) }
         } finally { c.disconnect() }
     }

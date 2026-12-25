@@ -50,7 +50,6 @@ class WelcomeActivity : ComponentActivity() {
             )) {
                 ChennaiHomeScreen(onEnter={
                     startActivity(Intent(this,MainActivity::class.java))
-                    finish()
                 })
             }
         }
@@ -82,7 +81,7 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
     val storage=data?.reservoirStorageMcft?.let(::formatCompact) ?: "—"
     val capacity=data?.reservoirCapacityMcft?.let(::formatCompact) ?: "—"
     val fullness=data?.reservoirFullnessPct?.let { String.format(Locale.US,"%.1f%%",it) } ?: "—"
-    val temperature=data?.temperatureC?.let { "\${it.toInt()}°" } ?: "—"
+    val temperature=data?.temperatureC?.let { "${it.toInt()}°" } ?: "—"
     val aqi=data?.modelAqi?.toString() ?: "—"
 
     Column(
@@ -118,7 +117,7 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
                         Text(temperature,color=Color.White,fontSize=43.sp,fontWeight=FontWeight.ExtraBold)
                         Column(Modifier.padding(bottom=7.dp)) {
                             Text("CURRENT TEMPERATURE",color=Color(0xFFCBDAEE),fontSize=9.sp,fontWeight=FontWeight.Bold,letterSpacing=0.8.sp)
-                            Text(data?.feelsLikeC?.let { "Feels like \${it.toInt()}°C" } ?: "Weather model · Chennai",color=Color(0xFFD6E4F8),fontSize=11.sp)
+                            Text(data?.feelsLikeC?.let { "Feels like ${it.toInt()}°C" } ?: "Weather model · Chennai",color=Color(0xFFD6E4F8),fontSize=11.sp)
                         }
                     }
                 }
@@ -127,24 +126,25 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
         Text("THE CITY AT A GLANCE",color=Color(0xFFB9D2FF),fontWeight=FontWeight.Bold,fontSize=10.sp,letterSpacing=1.4.sp)
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             CityMetricCard(Modifier.weight(1f),"MODELLED AQI",aqi,
-                data?.pm25?.let { "PM2.5 \${formatOne(it)} µg/m³" } ?: "CAMS model · US scale",Icons.Filled.Air)
+                data?.pm25?.let { "PM2.5 ${formatOne(it)} µg/m³" } ?: "CAMS model · US scale",Icons.Filled.Air)
             CityMetricCard(Modifier.weight(1f),"RESERVOIR STORAGE",storage,
                 if(data?.reservoirFullnessPct!=null) "$fullness of $capacity MCFT" else "Six Chennai reservoirs",Icons.Filled.WaterDrop)
         }
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             CityMetricCard(Modifier.weight(1f),"WATER RUNWAY",
-                data?.waterDaysWorstCase?.let { "\${formatCompact(it)} days" } ?: "—",
+                data?.waterDaysWorstCase?.let { "${formatCompact(it)} days" } ?: "—",
                 "Worst-case · no-rain scenario",Icons.Filled.Cloud)
             CityMetricCard(Modifier.weight(1f),"RAINFALL · 30 DAYS",
-                data?.rain30DaysMm?.let { "\${formatOne(it)} mm" } ?: "—",
+                data?.rain30DaysMm?.let { "${formatOne(it)} mm" } ?: "—",
                 "Neer Vazhvu published data",Icons.Filled.WbSunny)
         }
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF142033)),shape=RoundedCornerShape(21.dp)) {
             Column(Modifier.padding(15.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                val reservoirDateLabel = data?.reservoirDataDate ?: "date unavailable"
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("CHENNAI RESERVOIRS",color=Color.White,fontSize=13.sp,fontWeight=FontWeight.Bold,letterSpacing=0.9.sp)
-                        Text("CMWSSB storage · \${data?.reservoirDataDate ?: "date unavailable"}",color=Color(0xFF91A6C1),fontSize=10.sp)
+                        Text("CMWSSB storage · $reservoirDateLabel",color=Color(0xFF91A6C1),fontSize=10.sp)
                     }
                     Text(fullness,color=Color(0xFFB9D2FF),fontSize=18.sp,fontWeight=FontWeight.Bold)
                 }
@@ -166,7 +166,7 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Text("OBSERVATION & SOURCE NOTES",color=Color(0xFFB9D2FF),fontSize=10.sp,fontWeight=FontWeight.Bold,letterSpacing=1.sp)
                 Text("Weather and air quality are model-derived estimates, not local sensor readings. Reservoir values are sourced from CMWSSB through Neer Vazhvu; water runway is the published no-rain scenario.",color=Color(0xFFC2D0E2),fontSize=10.sp,lineHeight=15.sp)
-                Text(data?.checkedAt?.takeIf { it>0L }?.let { "Last checked: \${formatDashboardTimestamp(it)}" } ?: "Waiting for first data refresh",color=Color(0xFFE3EBF7),fontSize=11.sp,fontWeight=FontWeight.Medium)
+                Text(data?.checkedAt?.takeIf { it>0L }?.let { "Last checked: ${formatDashboardTimestamp(it)}" } ?: "Waiting for first data refresh",color=Color(0xFFE3EBF7),fontSize=11.sp,fontWeight=FontWeight.Medium)
                 data?.weatherTime?.let { Text("Weather model time: $it",color=Color(0xFF91A6C1),fontSize=9.sp) }
                 data?.airTime?.let { Text("Air-quality model time: $it",color=Color(0xFF91A6C1),fontSize=9.sp) }
                 if(refreshMessage.isNotBlank()) Text(refreshMessage,color=Color(0xFFB9D2FF),fontSize=10.sp)
