@@ -25,7 +25,8 @@ internal object NewsNotifications {
     private const val PREFS = "prism_final"
     private const val ENABLED_KEY = "notifications_enabled"
     private const val CHANNEL_ID = "echo_daily_briefing"
-    private const val WORK_NAME = "echo_daily_briefing_check"
+    private const val WORK_NAME = "echo_half_hour_headline_digest"
+    private const val LEGACY_WORK_NAME = "echo_daily_briefing_check"
     private const val NOTIFICATION_ID = 1108
     private const val IMMEDIATE_WORK_NAME = "echo_briefing_check_now"
     private const val KNOWN_STORY_IDS_KEY = "notification_known_story_ids"
@@ -55,9 +56,10 @@ internal object NewsNotifications {
         createChannel(context)
         if (!isEnabled(context) || !canPost(context)) return
         val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-        val periodic = PeriodicWorkRequestBuilder<NewsBriefingWorker>(24, TimeUnit.HOURS)
+        val periodic = PeriodicWorkRequestBuilder<NewsBriefingWorker>(30, TimeUnit.MINUTES)
             .setConstraints(constraints).build()
         val manager = WorkManager.getInstance(context)
+        manager.cancelUniqueWork(LEGACY_WORK_NAME)
         manager.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, periodic)
         val immediate = OneTimeWorkRequestBuilder<NewsBriefingWorker>()
             .setConstraints(constraints).setInitialDelay(30, TimeUnit.SECONDS).build()
@@ -67,6 +69,7 @@ internal object NewsNotifications {
     fun cancel(context: Context) {
         val manager = WorkManager.getInstance(context)
         manager.cancelUniqueWork(WORK_NAME)
+        manager.cancelUniqueWork(LEGACY_WORK_NAME)
         manager.cancelUniqueWork(IMMEDIATE_WORK_NAME)
     }
 
@@ -75,10 +78,10 @@ internal object NewsNotifications {
             val manager = context.getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Daily briefing",
+                "ECHO headline digest",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Alerts when new stories arrive in your ECHO topics."
+                description = "One consolidated digest of fresh headlines from your ECHO topics, checked every 30 minutes."
             }
             manager.createNotificationChannel(channel)
         }
@@ -111,12 +114,17 @@ internal object NewsNotifications {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val count = stories.size
-        val firstHeadline = stories.first().title
+        val inbox = NotificationCompat.InboxStyle()
+            .setBigContentTitle("$count fresh headlines in ECHO")
+            .setSummaryText("Chennai · your selected topics")
+        stories.take(5).forEach { inbox.addLine(it.title) }
+        if (count > 5) inbox.addLine("+ ${count - 5} more stories")
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_echo_notification)
-            .setContentTitle("$count new " + if (count == 1) "story in ECHO" else "stories in ECHO")
-            .setContentText(firstHeadline)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(firstHeadline))
+            .setContentTitle("$count fresh headlines")
+            .setContentText(stories.first().title)
+            .setStyle(inbox)
+            .setNumber(count)
             .setContentIntent(openApp)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
