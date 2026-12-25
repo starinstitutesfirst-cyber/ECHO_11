@@ -271,7 +271,7 @@ private fun EchoApp() {
         sequence = topicStories(source = initial.stories, topic = initial.selectedTopic)
             .filterNot { isStoryViewed(it, initial.viewed) }.map { it.feedId() }
         loading = false
-        refresh()
+        if (!NewsRepository.hasRecentRefresh(context)) refresh()
     }
 
     val currentKey = sequence.getOrNull(cursor)

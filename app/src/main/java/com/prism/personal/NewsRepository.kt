@@ -58,6 +58,7 @@ private const val MAX_AGE_MS = 48L * 60L * 60L * 1000L
 private const val FUTURE_SKEW_MS = 5L * 60L * 1000L
 private const val REFRESH_STATUS_KEY = "last_refresh_status"
 private const val PUBLISHER_ASSET_MAP_KEY = "publisher_asset_map_v1"
+private const val LAST_NEWS_REFRESH_AT_KEY = "last_news_refresh_at"
 
 private data class PublisherPageData(
     val imageUrl: String?,
@@ -216,12 +217,12 @@ internal object NewsRepository {
             .filter { it.isFresh() }
             .map { story -> if (isBadImage(story.image)) story.copy(image = null) else story }
             .distinctBy { it.key }
-            .sortedByDescending { it.publishedAt ?: 0L }.take(400)
+            .sortedByDescending { it.publishedAt ?: 0L }.take(600)
     }.getOrDefault(emptyList())
 
     fun saveCache(context: Context, stories: List<NewsStory>) {
         val array = JSONArray()
-        stories.asSequence().filter { it.isFresh() }.distinctBy { it.key }.take(400).forEach { array.put(it.json()) }
+        stories.asSequence().filter { it.isFresh() }.distinctBy { it.key }.take(600).forEach { array.put(it.json()) }
         prefs(context).edit().putString(CACHE_KEY, array.toString()).apply()
     }
 
@@ -236,12 +237,17 @@ internal object NewsRepository {
             }
             .sortedByDescending { it.publishedAt ?: 0L }
             .distinctBy { it.key }
-            .take(400)
+            .take(600)
             .toList()
     }
 
     fun lastRefreshStatus(context: Context): String =
         prefs(context).getString(REFRESH_STATUS_KEY, "").orEmpty()
+
+    fun hasRecentRefresh(context: Context, maxAgeMs: Long = 5L * 60L * 1000L): Boolean {
+        val checkedAt = prefs(context).getLong(LAST_NEWS_REFRESH_AT_KEY, 0L)
+        return checkedAt > 0L && System.currentTimeMillis() - checkedAt in 0..maxAgeMs
+    }
 
     fun loadTopics(context: Context): List<String> = prefs(context).getString("topics", null)
         ?.split('\n')?.map { it.trim() }?.filter { it.isNotBlank() }?.distinctBy { it.lowercase() } ?: DEFAULT_TOPICS
@@ -533,10 +539,10 @@ internal object NewsRepository {
             .filter { isRelevantToTopic(it) }
             .groupBy { it.category }
             .values
-            .flatMap { group -> group.sortedByDescending { it.publishedAt ?: 0L }.take(100) }
+            .flatMap { group -> group.sortedByDescending { it.publishedAt ?: 0L }.take(50) }
             .sortedByDescending { it.publishedAt ?: 0L }
             .distinctBy { it.key }
-            .take(400)
+            .take(600)
 
         val cached = loadCache(context).filter { isRelevantToTopic(it) }
         val combined = merge(cached, fetchedFresh).filter { isRelevantToTopic(it) }
@@ -590,6 +596,7 @@ internal object NewsRepository {
                 "Found " + fetchedFresh.size + " recent stories from " + successful + " of " + feeds.size + " sources."
         }
         prefs(context).edit().putString(REFRESH_STATUS_KEY, status).apply()
+        if (successful > 0) prefs(context).edit().putLong(LAST_NEWS_REFRESH_AT_KEY, System.currentTimeMillis()).apply()
         result
     }
 
@@ -642,12 +649,14 @@ internal object NewsRepository {
             when (key) {
                 "tamil nadu" -> {
                     google(topic, "Tamil Nadu OR Chennai OR Coimbatore OR Madurai")
+                    google(topic, "Chennai Tamil Nadu district government infrastructure development")
                     add(topic, "https://www.thehindu.com/news/national/tamil-nadu/feeder/default.rss")
                     add(topic, "https://indianexpress.com/section/cities/chennai/feed/")
                     add(topic, "https://www.oneindia.com/rss/feeds/chennai-fb.xml")
                 }
                 "national", "india" -> {
                     google(topic, "India national news")
+                    google(topic, "India government policy economy parliament science")
                     add(topic, "https://www.thehindu.com/news/national/feeder/default.rss")
                     add(topic, "https://indianexpress.com/section/india/feed/")
                     add(topic, "https://feeds.bbci.co.uk/news/world/asia/india/rss.xml")
@@ -656,6 +665,7 @@ internal object NewsRepository {
                 }
                 "world", "international" -> {
                     google(topic, "world international news")
+                    google(topic, "world geopolitics climate economy science")
                     add(topic, "https://feeds.bbci.co.uk/news/world/rss.xml")
                     add(topic, "https://www.theguardian.com/world/rss")
                     add(topic, "https://www.hindustantimes.com/feeds/rss/world-news/rssfeed.xml")
@@ -669,6 +679,7 @@ internal object NewsRepository {
                         else -> "$topic India"
                     }
                     google(topic, query)
+                    google(topic, "$topic latest developments projects research")
                 }
             }
             when {

@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.random.Random
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -63,6 +64,10 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
     var snapshot by remember { mutableStateOf(ChennaiDashboardRepository.readCache(context)) }
     var refreshing by remember { mutableStateOf(false) }
     var refreshMessage by remember { mutableStateOf("") }
+    var headlineStories by remember { mutableStateOf(emptyList<NewsStory>()) }
+    var newsLoading by remember { mutableStateOf(true) }
+    var newsStatus by remember { mutableStateOf("Warming up your topic briefings…") }
+    val heroBackdropKey = remember { "chennai-welcome-${System.currentTimeMillis()}-${Random.nextInt()}" }
     val refreshDashboard:()->Unit = {
         if(!refreshing) scope.launch {
             refreshing=true
@@ -75,7 +80,24 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
             } finally { refreshing=false }
         }
     }
-    LaunchedEffect(Unit) { refreshDashboard() }
+    LaunchedEffect(Unit) {
+        refreshDashboard()
+        scope.launch {
+            try {
+                val loaded = withContext(Dispatchers.IO) {
+                    val cached = NewsRepository.loadCache(context)
+                    if (NewsRepository.hasRecentRefresh(context)) cached
+                    else NewsRepository.refresh(context, NewsRepository.loadTopics(context), resolveImages = false)
+                }
+                headlineStories = loaded.sortedByDescending { it.publishedAt ?: 0L }.take(4)
+                val counts = loaded.groupingBy { it.category }.eachCount()
+                val readyTopics = counts.count { it.value >= 30 }
+                newsStatus = "${loaded.size} recent stories cached · $readyTopics topics already have 30+"
+            } catch (_: Exception) {
+                newsStatus = "Saved headlines remain available; refresh again in Discover."
+            } finally { newsLoading = false }
+        }
+    }
 
     val data=snapshot
     val storage=data?.reservoirStorageMcft?.let(::formatCompact) ?: "—"
@@ -99,8 +121,14 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
                 else Icon(Icons.Filled.Refresh,contentDescription="Refresh dashboard",tint=Color(0xFFB9D2FF))
             }
         }
-        Box(Modifier.fillMaxWidth().height(218.dp).clip(RoundedCornerShape(25.dp))) {
-            EchoFallbackImage("chennai-dashboard-hero",Modifier.fillMaxSize())
+        Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF17283B)),shape=RoundedCornerShape(18.dp)) {
+            Column(Modifier.padding(horizontal=15.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                Text(chennaiGreeting(),color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)
+                Text("Your city has a million stories. We brought the numbers — and a little bit of the drama.",color=Color(0xFFC7D8ED),fontSize=11.sp,lineHeight=16.sp)
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(248.dp).clip(RoundedCornerShape(25.dp))) {
+            EchoFallbackImage(heroBackdropKey,Modifier.fillMaxSize())
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x18071118),Color(0xD9071118),Color(0xF5071118)))))
             Column(Modifier.fillMaxSize().padding(18.dp),verticalArrangement=Arrangement.SpaceBetween) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
@@ -138,6 +166,14 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
                 data?.rain30DaysMm?.let { "${formatOne(it)} mm" } ?: "—",
                 "Neer Vazhvu published data",Icons.Filled.WbSunny)
         }
+        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            CityMetricCard(Modifier.weight(1f),"HUMIDITY",data?.humidityPct?.let { "$it%" } ?: "—","Relative humidity · current model",Icons.Filled.Cloud)
+            CityMetricCard(Modifier.weight(1f),"WIND SPEED",data?.windKmh?.let { "${formatOne(it)} km/h" } ?: "—",data?.rainNowMm?.let { "Rain now · ${formatOne(it)} mm" } ?: "Current precipitation",Icons.Filled.Air)
+        }
+        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            CityMetricCard(Modifier.weight(1f),"PM10",data?.pm10?.let { formatOne(it) } ?: "—","µg/m³ · modelled concentration",Icons.Filled.Air)
+            CityMetricCard(Modifier.weight(1f),"PM2.5",data?.pm25?.let { formatOne(it) } ?: "—","µg/m³ · modelled concentration",Icons.Filled.Air)
+        }
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF142033)),shape=RoundedCornerShape(21.dp)) {
             Column(Modifier.padding(15.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 val reservoirDateLabel = data?.reservoirDataDate ?: "date unavailable"
@@ -160,6 +196,24 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
                         } ?: "—",color=if(reservoir?.storageMcft==null) Color(0xFF8092AA) else Color.White,fontSize=11.sp,fontWeight=FontWeight.SemiBold)
                     }
                 }
+            }
+        }
+        Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF142033)),shape=RoundedCornerShape(19.dp)) {
+            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("LATEST HEADLINES",color=Color(0xFFB9D2FF),fontSize=11.sp,fontWeight=FontWeight.Bold,letterSpacing=1.sp)
+                        Text("News is loading in the background while you read the city briefing.",color=Color(0xFF91A6C1),fontSize=10.sp)
+                    }
+                    if(newsLoading) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp,color=Color(0xFFB9D2FF))
+                    else Text("${headlineStories.size} ready",color=Color(0xFFB9D2FF),fontSize=10.sp,fontWeight=FontWeight.Bold)
+                }
+                headlineStories.forEachIndexed { index, story ->
+                    if(index>0) HorizontalDivider(color=Color(0xFF2A3B52))
+                    Text(story.title,color=Color(0xFFE8EFF9),fontSize=12.sp,fontWeight=FontWeight.SemiBold,lineHeight=17.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    Text("${story.publisher} · ${story.category}",color=Color(0xFF91A6C1),fontSize=9.sp)
+                }
+                Text(newsStatus,color=Color(0xFFB9D2FF),fontSize=9.sp,lineHeight=13.sp)
             }
         }
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF142033)),shape=RoundedCornerShape(19.dp)) {
@@ -195,6 +249,15 @@ private fun CityMetricCard(modifier:Modifier,label:String,value:String,detail:St
             Text(value,color=Color.White,fontSize=23.sp,fontWeight=FontWeight.Bold,maxLines=1)
             Text(detail,color=Color(0xFF91A6C1),fontSize=9.sp,lineHeight=12.sp,maxLines=2)
         }
+    }
+}
+private fun chennaiGreeting(): String {
+    val hour = java.util.Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata")).get(java.util.Calendar.HOUR_OF_DAY)
+    return when (hour) {
+        in 5..11 -> "Good morning, Chennai explorer ☀️"
+        in 12..16 -> "Good afternoon, city watcher 🌤️"
+        in 17..20 -> "Good evening, Chennai insider 🌆"
+        else -> "Still curious about the city? 🌙"
     }
 }
 private fun formatOne(value:Double)=String.format(Locale.US,"%.1f",value)
