@@ -639,6 +639,7 @@ internal object NewsRepository {
 
             return candidates
                 .distinctBy { it.first }
+                .filter { it.first !in rejectedImageUrls }
                 .sortedByDescending { it.second }
                 .take(8)
                 .firstNotNullOfOrNull { (candidate, _) ->
@@ -710,7 +711,6 @@ internal object NewsRepository {
             )
             connection.setRequestProperty("Referer", articleUrl)
             connection.setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
-            connection.setRequestProperty("Range", "bytes=0-63")
             if (connection.responseCode !in 200..299) return false
 
             val mime = connection.contentType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT).orEmpty()
