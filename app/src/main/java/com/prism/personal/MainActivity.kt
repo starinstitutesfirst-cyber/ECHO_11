@@ -279,21 +279,24 @@ private fun EchoApp() {
     LaunchedEffect(current?.feedId(), tab) { if (tab == "Discover" && current != null) markCurrentViewed(current) }
     LaunchedEffect(current?.feedId(), current?.image, current?.teaser, tab) {
         val visibleStory = current
-        if (tab == "Discover" && visibleStory != null &&
-            (visibleStory.image.isNullOrBlank() || visibleStory.teaser.length < 300)
-        ) {
-            val storyId = visibleStory.feedId()
-            val enriched = NewsRepository.resolvePublisherStory(context, visibleStory)
-            if (enriched != visibleStory) {
-                val updatedStories = stories.map { story ->
-                    if (story.feedId() == storyId) enriched else story
+        if (tab == "Discover" && visibleStory != null) {
+            NewsRepository.recordRssImageLocation(context, visibleStory)
+            if (visibleStory.image.isNullOrBlank() || visibleStory.teaser.length < 300) {
+                val storyId = visibleStory.feedId()
+                val enriched = NewsRepository.resolvePublisherStory(context, visibleStory)
+                if (enriched != visibleStory) {
+                    val updatedStories = stories.map { story ->
+                        if (story.feedId() == storyId) enriched else story
+                    }
+                    stories = updatedStories
+                    withContext(Dispatchers.IO) {
+                        NewsRepository.saveCache(context, updatedStories)
+                    }
                 }
-                stories = updatedStories
-                withContext(Dispatchers.IO) {
-                    NewsRepository.saveCache(context, updatedStories)
-                }
+                prefetchStoryImage(context, enriched)
+            } else {
+                prefetchStoryImage(context, visibleStory)
             }
-            prefetchStoryImage(context, enriched)
         }
     }
 
@@ -713,7 +716,7 @@ private fun DiscoverView(
                             fontSize = 12.sp,
                             lineHeight = 16.sp,
                             fontWeight = FontWeight.Medium,
-                            maxLines = 3,
+                            maxLines = 4,
                             overflow = TextOverflow.Ellipsis,
                             style = headlineShadow
                         )

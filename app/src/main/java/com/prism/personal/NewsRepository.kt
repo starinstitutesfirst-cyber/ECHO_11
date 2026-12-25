@@ -251,6 +251,19 @@ internal object NewsRepository {
      * This bypasses a short-lived negative cache: an article may have been skipped by
      * the rotating background batch, so it deserves a direct attempt when the reader opens it.
      */
+    fun recordRssImageLocation(context: Context, story: NewsStory) {
+        val imageUrl = story.image?.takeIf { isUsableImage(it) && !isBadImage(it) } ?: return
+        val existing = cachedPublisherAsset(context, story.link)
+        if (existing?.imageUrl != null) return
+        val publisherHost = runCatching { URL(story.link).host.lowercase(Locale.ROOT) }.getOrDefault("")
+        val imageHost = runCatching { URL(imageUrl).host.lowercase(Locale.ROOT) }.getOrNull()
+        storePublisherAsset(
+            context,
+            story.link,
+            PublisherPageData(imageUrl, story.teaser, publisherHost, imageHost, "RSS feed image")
+        )
+    }
+
     suspend fun resolvePublisherStory(
         context: Context,
         story: NewsStory,
@@ -499,13 +512,13 @@ internal object NewsRepository {
         val withImages = if (!resolveImages) fromImageCache else {
             val missing = fromImageCache.filter { it.image.isNullOrBlank() && imageLookups[it.link]?.found != true }.distinctBy { it.link }
             val start = prefs(context).getInt("image_enrich_cursor", 0).let { if (missing.isEmpty()) 0 else it % missing.size }
-            val candidates = (missing.drop(start) + missing.take(start)).take(12)
+            val candidates = (missing.drop(start) + missing.take(start)).take(8)
             if (missing.isNotEmpty()) prefs(context).edit().putInt("image_enrich_cursor", (start + candidates.size) % missing.size).apply()
             val enrichSemaphore = Semaphore(4)
             val extracted = coroutineScope {
                 candidates.map { story -> async {
                     enrichSemaphore.withPermit {
-                        val page = withTimeoutOrNull(6_000L) { runCatching { extractPublisherPage(story.link) }.getOrNull() }
+                        val page = withTimeoutOrNull(4_800L) { runCatching { extractPublisherPage(story.link) }.getOrNull() }
                         story.link to page
                     }
                 } }.awaitAll()
