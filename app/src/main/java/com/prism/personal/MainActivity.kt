@@ -616,9 +616,9 @@ private fun DiscoverView(
                         onImageLoadError(story.image.orEmpty())
                     }
                 },
-                loading = { _, _ -> EchoFallbackImage(story.feedId(), Modifier.fillMaxSize()) },
-                error = { _, _ -> EchoFallbackImage(story.feedId(), Modifier.fillMaxSize()) },
-                success = { _, _ -> SubcomposeAsyncImageContent() }
+                loading = { _ -> EchoFallbackImage(story.feedId(), Modifier.fillMaxSize()) },
+                error = { _ -> EchoFallbackImage(story.feedId(), Modifier.fillMaxSize()) },
+                success = { _ -> SubcomposeAsyncImageContent() }
             )
         } else {
             EchoFallbackImage(story.feedId(), Modifier.fillMaxSize())
