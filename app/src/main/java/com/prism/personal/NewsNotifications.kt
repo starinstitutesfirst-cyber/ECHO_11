@@ -74,7 +74,7 @@ internal object NewsNotifications {
 
     private fun nextHalfHourSlot(now: ZonedDateTime): ZonedDateTime {
         var next = now.withSecond(0).withNano(0)
-        next = if (next.minute < 30) next.withMinute(30) else next.plusHours(1).withMinute(0)
+        next = if (next.minute < 30) next.withMinute(30) else next.withMinute(0).plusHours(1)
         if (next.hour < 6) next = next.withHour(6).withMinute(0)
         if (next.hour > 23 || (next.hour == 23 && next.minute > 30)) {
             next = next.plusDays(1).withHour(6).withMinute(0)
