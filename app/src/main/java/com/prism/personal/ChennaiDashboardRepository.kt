@@ -204,7 +204,7 @@ internal object ChennaiDashboardRepository {
         val totalStorage=storage ?: parsedStorage
         val totalCapacity=capacity ?: parsedCapacity
         val fullnessPct=fullness ?: if(totalStorage!=null && totalCapacity!=null && totalCapacity>0) totalStorage*100.0/totalCapacity else null
-        if(totalStorage==null && days==null && rainfall==null && reservoirs.none { it.storageMcft!=null }) error("No readable Chennai water data returned")
+        if(totalStorage==null && days==null && rainfall==null && reservoirs.none { it.storageMcft!=null } && rainfallRows.none { it.status!=null || it.anomalyPct!=null }) error("No readable Chennai water data returned")
         WaterValues(totalStorage,totalCapacity,fullnessPct,days,rainfall,rainfallRows,rainfallDate,reservoirs,dataDate)
     }
 
