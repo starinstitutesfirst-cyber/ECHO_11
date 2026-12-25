@@ -216,6 +216,37 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
                 Text(newsStatus,color=Color(0xFFB9D2FF),fontSize=9.sp,lineHeight=13.sp)
             }
         }
+        Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF102638)),shape=RoundedCornerShape(20.dp)) {
+            Column(Modifier.padding(15.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Icon(Icons.Filled.WaterDrop,null,tint=Color(0xFF8ED8E8),modifier=Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("NEER VAZHVU · WATER RUNWAY",color=Color(0xFFBDECF4),fontSize=11.sp,fontWeight=FontWeight.Bold,letterSpacing=1.sp)
+                }
+                Row(verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Text(data?.waterDaysWorstCase?.let { formatCompact(it) } ?: "—",color=Color.White,fontSize=36.sp,fontWeight=FontWeight.ExtraBold)
+                    Text("days of supply · no-rain scenario",color=Color(0xFFB7CAD8),fontSize=11.sp,modifier=Modifier.padding(bottom=7.dp))
+                }
+                Text("Published water-runway estimate from Neer Vazhvu. It is a scenario indicator, not a guarantee of supply duration.",color=Color(0xFF9FB8C9),fontSize=10.sp,lineHeight=15.sp)
+                Text("Reservoir reading: ${data?.reservoirDataDate ?: "date unavailable"}",color=Color(0xFFD7E7F2),fontSize=10.sp)
+            }
+        }
+        Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF142033)),shape=RoundedCornerShape(20.dp)) {
+            Column(Modifier.padding(15.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                Text("DAILY CITY DATA WATCH",color=Color(0xFFB9D2FF),fontSize=12.sp,fontWeight=FontWeight.Bold,letterSpacing=1.1.sp)
+                Text("A planning-oriented feed guide: live and daily indicators first, with slower datasets clearly labelled.",color=Color(0xFF91A6C1),fontSize=10.sp,lineHeight=15.sp)
+                CityDataFeedRow("Weather & rainfall","Temperature, feels-like, humidity, wind and precipitation","Open-Meteo","Hourly / near-live","LIVE")
+                CityDataFeedRow("Air pollution","AQI, PM2.5 and PM10 (modelled)","Open-Meteo Air Quality · CAMS","Hourly / model update","LIVE")
+                CityDataFeedRow("Reservoir storage","Six-reservoir storage, capacity and fullness","Neer Vazhvu · CMWSSB","Daily publication","DAILY")
+                CityDataFeedRow("30-day rainfall","Rolling rainfall accumulation","Neer Vazhvu","Daily publication","DAILY")
+                HorizontalDivider(color=Color(0xFF2A3B52))
+                CityDataFeedRow("Metro operations","Line status and service advisories; daily ridership feed not connected","Chennai Metro Rail","As announced","PERIODIC")
+                CityDataFeedRow("MTC network","Routes and service notices; live vehicle positions not connected","MTC / Reclaim City API","API access required","NOT CONNECTED")
+                CityDataFeedRow("Traffic speeds & incidents","Road-segment speeds and incident observations","No verified citywide daily feed connected","Availability varies","NOT CONNECTED")
+                CityDataFeedRow("Road safety & crime","Accident and crime aggregates for planning context","Official police / NCRB publications","Periodic, not daily","PERIODIC")
+                Text("ECHO does not invent missing observations. A feed marked NOT CONNECTED is a future integration candidate, not data currently displayed.",color=Color(0xFF91A6C1),fontSize=9.sp,lineHeight=14.sp)
+            }
+        }
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF142033)),shape=RoundedCornerShape(19.dp)) {
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Text("OBSERVATION & SOURCE NOTES",color=Color(0xFFB9D2FF),fontSize=10.sp,fontWeight=FontWeight.Bold,letterSpacing=1.sp)
@@ -235,6 +266,23 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
         Text("Developed by Tamilazhagan A",modifier=Modifier.fillMaxWidth(),textAlign=TextAlign.Center,
             color=Color(0xFF91A6C1),fontSize=10.sp,letterSpacing=0.3.sp)
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun CityDataFeedRow(title:String,detail:String,source:String,cadence:String,status:String) {
+    Column(verticalArrangement=Arrangement.spacedBy(3.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text(title,color=Color(0xFFE8EFF9),fontSize=12.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+            Text(status,color=when(status) {
+                "LIVE" -> Color(0xFF8FE0B2)
+                "DAILY" -> Color(0xFFB9D2FF)
+                "NOT CONNECTED" -> Color(0xFFFFC58E)
+                else -> Color(0xFFD5C6FF)
+            },fontSize=8.sp,fontWeight=FontWeight.Bold,letterSpacing=0.5.sp)
+        }
+        Text(detail,color=Color(0xFFB8C7DB),fontSize=10.sp,lineHeight=14.sp)
+        Text("$source · $cadence",color=Color(0xFF8198B3),fontSize=9.sp)
     }
 }
 
