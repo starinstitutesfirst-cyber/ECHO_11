@@ -527,7 +527,7 @@ internal object NewsRepository {
             prefs(context).edit().putString(REFRESH_STATUS_KEY, "Add at least one topic to build your briefing.").apply()
             return@withContext emptyList()
         }
-        val semaphore = Semaphore(6)
+        val semaphore = Semaphore(10)
         val outcomes = coroutineScope {
             feeds.map { feed ->
                 async {
@@ -713,7 +713,6 @@ internal object NewsRepository {
                         else -> "$topic India"
                     }
                     google(topic, query)
-                    google(topic, "$topic latest developments projects research")
                 }
             }
             when {
