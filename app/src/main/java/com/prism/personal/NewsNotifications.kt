@@ -14,6 +14,8 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.ExistingWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -25,6 +27,8 @@ internal object NewsNotifications {
     private const val CHANNEL_ID = "echo_daily_briefing"
     private const val WORK_NAME = "echo_daily_briefing_check"
     private const val NOTIFICATION_ID = 1108
+    private const val IMMEDIATE_WORK_NAME = "echo_briefing_check_now"
+    private const val KNOWN_STORY_IDS_KEY = "notification_known_story_ids"
 
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ENABLED_KEY, false)
@@ -34,19 +38,30 @@ internal object NewsNotifications {
             .edit().putBoolean(ENABLED_KEY, enabled).apply()
     }
 
+    fun canPost(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return false
+        val manager = NotificationManagerCompat.from(context)
+        if (!manager.areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = context.getSystemService(NotificationManager::class.java).getNotificationChannel(CHANNEL_ID)
+            if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) return false
+        }
+        return true
+    }
+
     fun schedule(context: Context) {
         createChannel(context)
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-        val request = PeriodicWorkRequestBuilder<NewsBriefingWorker>(24, TimeUnit.HOURS)
-            .setConstraints(constraints)
-            .build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            WORK_NAME,
-            ExistingPeriodicWorkPolicy.UPDATE,
-            request
-        )
+        if (!isEnabled(context) || !canPost(context)) return
+        val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        val periodic = PeriodicWorkRequestBuilder<NewsBriefingWorker>(24, TimeUnit.HOURS)
+            .setConstraints(constraints).build()
+        val manager = WorkManager.getInstance(context)
+        manager.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, periodic)
+        val immediate = OneTimeWorkRequestBuilder<NewsBriefingWorker>()
+            .setConstraints(constraints).setInitialDelay(30, TimeUnit.SECONDS).build()
+        manager.enqueueUniqueWork(IMMEDIATE_WORK_NAME, ExistingWorkPolicy.KEEP, immediate)
     }
 
     fun cancel(context: Context) {
@@ -67,13 +82,22 @@ internal object NewsNotifications {
         }
     }
 
-    fun notifyNewStories(context: Context, stories: List<NewsStory>) {
-        if (stories.isEmpty() || !isEnabled(context)) return
-        if (Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
+    fun knownStoryIds(context: Context): Set<String>? {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!p.contains(KNOWN_STORY_IDS_KEY)) return null
+        return p.getStringSet(KNOWN_STORY_IDS_KEY, emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun saveKnownStoryIds(context: Context, ids: Set<String>) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putStringSet(KNOWN_STORY_IDS_KEY, ids.toList().takeLast(2000).toSet()).apply()
+    }
+
+    fun storyId(story: NewsStory): String = "${story.category.lowercase()}|${story.key}"
+
+    fun notifyNewStories(context: Context, stories: List<NewsStory>): Boolean {
+        if (stories.isEmpty() || !isEnabled(context) || !canPost(context)) return false
         val manager = NotificationManagerCompat.from(context)
-        if (!manager.areNotificationsEnabled()) return
         createChannel(context)
 
         val openApp = PendingIntent.getActivity(
@@ -87,7 +111,7 @@ internal object NewsNotifications {
         val count = stories.size
         val firstHeadline = stories.first().title
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_echo)
+            .setSmallIcon(R.drawable.ic_echo_notification)
             .setContentTitle("$count new " + if (count == 1) "story in ECHO" else "stories in ECHO")
             .setContentText(firstHeadline)
             .setStyle(NotificationCompat.BigTextStyle().bigText(firstHeadline))
@@ -95,7 +119,7 @@ internal object NewsNotifications {
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
-        runCatching { manager.notify(NOTIFICATION_ID, notification) }
+        return runCatching { manager.notify(NOTIFICATION_ID, notification); true }.getOrDefault(false)
     }
 }
 
@@ -105,20 +129,26 @@ internal class NewsBriefingWorker(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
         val context = applicationContext
-        if (!NewsNotifications.isEnabled(context)) return Result.success()
-        if (Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return Result.success()
-
+        if (!NewsNotifications.isEnabled(context) || !NewsNotifications.canPost(context)) return Result.success()
         return runCatching {
-            val before = NewsRepository.loadCache(context)
-            val previousIds = before.map { "${it.category.lowercase()}|${it.key}" }.toSet()
-            val latest = NewsRepository.refresh(context, NewsRepository.loadTopics(context))
-            val newStories = latest
-                .filter { "${it.category.lowercase()}|${it.key}" !in previousIds }
+            val knownBefore = NewsNotifications.knownStoryIds(context)
+            val latest = NewsRepository.refresh(context, NewsRepository.loadTopics(context), resolveImages = false)
+                .filter { it.isFreshForNotification() }
+            val currentIds = latest.map { NewsNotifications.storyId(it) }.toSet()
+            if (knownBefore == null) {
+                NewsNotifications.saveKnownStoryIds(context, currentIds)
+                return@runCatching Result.success()
+            }
+            val newStories = latest.filter { NewsNotifications.storyId(it) !in knownBefore }
                 .sortedByDescending { it.publishedAt ?: 0L }
-            NewsNotifications.notifyNewStories(context, newStories)
-            Result.success()
+            val delivered = newStories.isEmpty() || NewsNotifications.notifyNewStories(context, newStories)
+            if (delivered) NewsNotifications.saveKnownStoryIds(context, (knownBefore + currentIds).toSet())
+            if (delivered) Result.success() else Result.retry()
         }.getOrElse { Result.retry() }
     }
+}
+
+private fun NewsStory.isFreshForNotification(now: Long = System.currentTimeMillis()): Boolean {
+    val published = publishedAt ?: return false
+    return published >= now - 48L * 60L * 60L * 1000L && published <= now + 5L * 60L * 1000L
 }

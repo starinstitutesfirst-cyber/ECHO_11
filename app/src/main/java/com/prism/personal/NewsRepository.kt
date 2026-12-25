@@ -55,26 +55,48 @@ internal data class NewsStory(
 }
 
 private const val MAX_AGE_MS = 48L * 60L * 60L * 1000L
+private const val FUTURE_SKEW_MS = 5L * 60L * 1000L
+private const val REFRESH_STATUS_KEY = "last_refresh_status"
 private const val PREFS = "prism_final" // Kept for backward-compatible migration of existing installs.
 private const val CACHE_KEY = "stories_cache"
 private val DEFAULT_TOPICS = listOf("Tamil Nadu", "National", "World", "Architecture", "Urban Planning", "Transport", "Climate Change", "Technology")
 
 private fun parseDate(raw: String): Long? {
-    val s = raw.trim()
-    if (s.isBlank()) return null
-    runCatching { Instant.parse(s).toEpochMilli() }.getOrNull()?.let { return it }
-    runCatching { OffsetDateTime.parse(s, DateTimeFormatter.ISO_OFFSET_DATE_TIME).toInstant().toEpochMilli() }.getOrNull()?.let { return it }
-    runCatching { ZonedDateTime.parse(s, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() }.getOrNull()?.let { return it }
-    val patterns = listOf("EEE, dd MMM yyyy HH:mm:ss zzz", "EEE, dd MMM yyyy HH:mm:ss Z", "yyyy-MM-dd'T'HH:mm:ss.SSSX", "yyyy-MM-dd'T'HH:mm:ssX", "yyyy-MM-dd HH:mm:ss")
+    val value = raw.trim()
+    if (value.isBlank()) return null
+    value.toLongOrNull()?.let { numeric ->
+        return when {
+            numeric > 10_000_000_000L -> numeric
+            numeric > 1_000_000_000L -> numeric * 1000L
+            else -> null
+        }
+    }
+    runCatching { Instant.parse(value).toEpochMilli() }.getOrNull()?.let { return it }
+    runCatching { OffsetDateTime.parse(value, DateTimeFormatter.ISO_OFFSET_DATE_TIME).toInstant().toEpochMilli() }
+        .getOrNull()?.let { return it }
+    runCatching { ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() }
+        .getOrNull()?.let { return it }
+    val patterns = listOf(
+        "EEE, dd MMM yyyy HH:mm:ss z", "EEE, dd MMM yyyy HH:mm:ss Z",
+        "EEE, dd MMM yyyy HH:mm z", "EEE, dd MMM yyyy HH:mm:ss",
+        "yyyy-MM-dd'T'HH:mm:ss.SSSX", "yyyy-MM-dd'T'HH:mm:ssX",
+        "yyyy-MM-dd'T'HH:mm:ss.SSSXXX", "yyyy-MM-dd'T'HH:mm:ssXXX",
+        "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd"
+    )
     patterns.forEach { pattern ->
-        runCatching { SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }.parse(s)?.time }.getOrNull()?.let { return it }
+        runCatching {
+            SimpleDateFormat(pattern, Locale.US).apply {
+                isLenient = false
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }.parse(value)?.time
+        }.getOrNull()?.let { return it }
     }
     return null
 }
 
 private fun NewsStory.isFresh(now: Long = System.currentTimeMillis()): Boolean {
     val time = publishedAt ?: return false
-    return time <= now + TimeUnit.MINUTES.toMillis(5) && now - time <= MAX_AGE_MS
+    return time >= now - MAX_AGE_MS && time <= now + FUTURE_SKEW_MS
 }
 
 internal object NewsRepository {
@@ -85,27 +107,33 @@ internal object NewsRepository {
         (0 until array.length()).mapNotNull { i -> runCatching { NewsStory.fromJson(array.getJSONObject(i)) }.getOrNull() }
             .filter { it.isFresh() }
             .map { story -> if (isBadImage(story.image)) story.copy(image = null) else story }
-            .distinctBy { "${it.category.lowercase(Locale.ROOT)}|${it.key}" }
+            .distinctBy { it.key }
             .sortedByDescending { it.publishedAt ?: 0L }.take(400)
     }.getOrDefault(emptyList())
 
     fun saveCache(context: Context, stories: List<NewsStory>) {
         val array = JSONArray()
-        stories.asSequence().filter { it.isFresh() }.distinctBy { "${it.category.lowercase(Locale.ROOT)}|${it.key}" }.take(400).forEach { array.put(it.json()) }
+        stories.asSequence().filter { it.isFresh() }.distinctBy { it.key }.take(400).forEach { array.put(it.json()) }
         prefs(context).edit().putString(CACHE_KEY, array.toString()).apply()
     }
 
     fun merge(existing: List<NewsStory>, incoming: List<NewsStory>): List<NewsStory> {
-        val oldByKey = existing.associateBy { "${it.category.lowercase()}|${it.key}" }
-        return incoming.asSequence().filter { it.title.isNotBlank() && it.link.startsWith("http") && it.isFresh() }
-            .map { fresh ->
-                val old = oldByKey["${fresh.category.lowercase()}|${fresh.key}"]
-                fresh.copy(image = fresh.image?.takeUnless { isBadImage(it) } ?: old?.image?.takeUnless { isBadImage(it) })
+        val oldByKey = existing.associateBy { it.key }
+        return (incoming.asSequence() + existing.asSequence())
+            .filter { it.title.isNotBlank() && it.link.startsWith("http") && it.isFresh() }
+            .map { story ->
+                val previous = oldByKey[story.key]
+                story.copy(image = story.image?.takeUnless { isBadImage(it) }
+                    ?: previous?.image?.takeUnless { isBadImage(it) })
             }
-            .plus(existing.asSequence().filter { it.title.isNotBlank() && it.link.startsWith("http") && it.isFresh() })
-            .distinctBy { "${it.category.lowercase()}|${it.key}" }
-            .sortedByDescending { it.publishedAt ?: 0L }.take(400).toList()
+            .sortedByDescending { it.publishedAt ?: 0L }
+            .distinctBy { it.key }
+            .take(400)
+            .toList()
     }
+
+    fun lastRefreshStatus(context: Context): String =
+        prefs(context).getString(REFRESH_STATUS_KEY, "").orEmpty()
 
     fun loadTopics(context: Context): List<String> = prefs(context).getString("topics", null)
         ?.split('\n')?.map { it.trim() }?.filter { it.isNotBlank() }?.distinctBy { it.lowercase() } ?: DEFAULT_TOPICS
@@ -182,59 +210,92 @@ internal object NewsRepository {
         prefs(context).edit().putString("publisher_image_cache_v1", entries.toString()).apply()
     }
 
-    suspend fun refresh(context: Context, topics: List<String>): List<NewsStory> = withContext(Dispatchers.IO) {
+    private data class FeedOutcome(val feed: Feed, val stories: List<NewsStory>, val error: String? = null)
+
+    suspend fun refresh(
+        context: Context,
+        topics: List<String>,
+        resolveImages: Boolean = true
+    ): List<NewsStory> = withContext(Dispatchers.IO) {
         val feeds = buildFeeds(topics)
-        val semaphore = Semaphore(3)
-        val results = coroutineScope {
-            feeds.map { feed -> async {
-                semaphore.withPermit {
-                    withTimeoutOrNull(8_000L) { runCatching { readFeed(feed) }.getOrDefault(emptyList()) } ?: emptyList()
-                }
-            } }.awaitAll()
+        if (feeds.isEmpty()) {
+            prefs(context).edit().putString(REFRESH_STATUS_KEY, "Add at least one topic to build your briefing.").apply()
+            return@withContext emptyList()
         }
-        val now = System.currentTimeMillis()
-        val byTopic = linkedMapOf<String, MutableList<NewsStory>>()
-        results.flatten()
-            .filter { it.isFresh(now) }
+        val semaphore = Semaphore(6)
+        val outcomes = coroutineScope {
+            feeds.map { feed ->
+                async {
+                    semaphore.withPermit {
+                        val attempt = withTimeoutOrNull(12_000L) { runCatching { readFeed(feed) } }
+                        when {
+                            attempt == null -> FeedOutcome(feed, emptyList(), "timed out")
+                            attempt.isSuccess -> FeedOutcome(feed, attempt.getOrNull().orEmpty())
+                            else -> FeedOutcome(feed, emptyList(), attempt.exceptionOrNull()?.message?.take(90) ?: "feed error")
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        val successful = outcomes.count { it.error == null }
+        val rawCount = outcomes.sumOf { it.stories.size }
+        val fetchedFresh = outcomes.asSequence()
+            .flatMap { it.stories.asSequence() }
+            .filter { it.isFresh() }
             .filter { isRelevantToTopic(it) }
-            .forEach { story -> byTopic.getOrPut(story.category) { mutableListOf() }.add(story) }
-        val fresh = byTopic.flatMap { (_, list) -> list.distinctBy { it.key }.sortedByDescending { it.publishedAt ?: 0L }.take(40) }
-        // Revalidate persisted entries too, so previously mislabelled stories do not
-        // survive the relevance fix merely because they were already cached.
+            .groupBy { it.category }
+            .values
+            .flatMap { group -> group.sortedByDescending { it.publishedAt ?: 0L }.take(100) }
+            .sortedByDescending { it.publishedAt ?: 0L }
+            .distinctBy { it.key }
+            .take(400)
+
         val cached = loadCache(context).filter { isRelevantToTopic(it) }
-        val combined = merge(cached, fresh).filter { isRelevantToTopic(it) }
-        // Reuse cached publisher images and recent negative results before opening article pages again.
-        val imageLookups = combined.filter { it.image.isNullOrBlank() }
-            .associate { story -> story.link to cachedImage(context, story.link) }
+        val combined = merge(cached, fetchedFresh).filter { isRelevantToTopic(it) }
+        val imageLookups = if (resolveImages) combined.filter { it.image.isNullOrBlank() }
+            .associate { story -> story.link to cachedImage(context, story.link) } else emptyMap()
         val fromImageCache = combined.map { story ->
-            val cached = imageLookups[story.link]
-            if (story.image.isNullOrBlank() && cached?.url != null) story.copy(image = cached.url) else story
+            val cachedImage = imageLookups[story.link]
+            if (story.image.isNullOrBlank() && cachedImage?.url != null) story.copy(image = cachedImage.url) else story
         }
 
-        // Resolve a rotating batch with bounded concurrency so image work cannot freeze the feed.
-        val missing = fromImageCache.filter { it.image.isNullOrBlank() && imageLookups[it.link]?.found != true }
-            .distinctBy { it.link }
-        val start = prefs(context).getInt("image_enrich_cursor", 0).let { if (missing.isEmpty()) 0 else it % missing.size }
-        val candidates = (missing.drop(start) + missing.take(start)).take(8)
-        if (missing.isNotEmpty()) prefs(context).edit().putInt("image_enrich_cursor", (start + candidates.size) % missing.size).apply()
-        val enrichSemaphore = Semaphore(4)
-        val extracted = coroutineScope {
-            candidates.map { story -> async {
-                enrichSemaphore.withPermit {
-                    val image = withTimeoutOrNull(4_500L) {
-                        runCatching { extractPublisherImage(story.link) }.getOrNull()
+        val withImages = if (!resolveImages) fromImageCache else {
+            val missing = fromImageCache.filter { it.image.isNullOrBlank() && imageLookups[it.link]?.found != true }.distinctBy { it.link }
+            val start = prefs(context).getInt("image_enrich_cursor", 0).let { if (missing.isEmpty()) 0 else it % missing.size }
+            val candidates = (missing.drop(start) + missing.take(start)).take(8)
+            if (missing.isNotEmpty()) prefs(context).edit().putInt("image_enrich_cursor", (start + candidates.size) % missing.size).apply()
+            val enrichSemaphore = Semaphore(4)
+            val extracted = coroutineScope {
+                candidates.map { story -> async {
+                    enrichSemaphore.withPermit {
+                        val image = withTimeoutOrNull(4_500L) { runCatching { extractPublisherImage(story.link) }.getOrNull() }
+                        story.link to image
                     }
-                    story.link to image
-                }
-            } }.awaitAll()
+                } }.awaitAll()
+            }
+            storeCachedImages(context, extracted)
+            val newImages = extracted.toMap()
+            fromImageCache.map { story -> if (story.image.isNullOrBlank()) story.copy(image = newImages[story.link]) else story }
         }
-        storeCachedImages(context, extracted)
-        val newImages = extracted.toMap()
-        val resolved = fromImageCache.map { story ->
-            if (story.image.isNullOrBlank()) story.copy(image = newImages[story.link]) else story
-        }
-        val result = merge(emptyList(), resolved)
+
+        val result = merge(emptyList(), withImages)
         saveCache(context, result)
+
+        val failures = outcomes.filter { it.error != null }
+        val status = when {
+            successful == 0 -> {
+                val details = failures.take(3).joinToString("; ") { hostName(it.feed.url) + ": " + it.error }
+                "Could not connect to any of " + feeds.size + " news sources. Check your connection and retry. " + details
+            }
+            fetchedFresh.isEmpty() && rawCount == 0 ->
+                "Connected to " + successful + " of " + feeds.size + " sources, but they returned no readable articles."
+            fetchedFresh.isEmpty() ->
+                "Checked " + successful + " of " + feeds.size + " sources. Received " + rawCount +
+                    " items, but none had a verifiable publication date within 48 hours."
+            else ->
+                "Found " + fetchedFresh.size + " recent stories from " + successful + " of " + feeds.size + " sources."
+        }
+        prefs(context).edit().putString(REFRESH_STATUS_KEY, status).apply()
         result
     }
 
@@ -276,49 +337,74 @@ internal object NewsRepository {
 
     private fun buildFeeds(topics: List<String>): List<Feed> {
         val out = linkedMapOf<String, Feed>()
-        fun add(topic: String, url: String, images: Boolean = true) { out.putIfAbsent("${topic.lowercase()}|$url", Feed(topic, url, images)) }
-        topics.map { it.trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase() }.forEach { topic ->
-            val key = topic.lowercase()
+        fun add(topic: String, url: String, images: Boolean = true) {
+            out.putIfAbsent("${topic.lowercase(Locale.ROOT)}|$url", Feed(topic, url, images))
+        }
+        fun google(topic: String, query: String) {
+            add(topic, "https://news.google.com/rss/search?q=${enc("$query when:7d")}&hl=en-IN&gl=IN&ceid=IN:en", false)
+        }
+        topics.map { it.trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase(Locale.ROOT) }.forEach { topic ->
+            val key = topic.lowercase(Locale.ROOT)
             when (key) {
                 "tamil nadu" -> {
+                    google(topic, "Tamil Nadu OR Chennai OR Coimbatore OR Madurai")
                     add(topic, "https://www.thehindu.com/news/national/tamil-nadu/feeder/default.rss")
                     add(topic, "https://indianexpress.com/section/cities/chennai/feed/")
-                    add(topic, "https://news.google.com/rss/search?q=${enc("Tamil Nadu Chennai when:2d")}&hl=en-IN&gl=IN&ceid=IN:en", false)
+                    add(topic, "https://www.oneindia.com/rss/feeds/chennai-fb.xml")
                 }
                 "national", "india" -> {
-                    add(topic, "https://feeds.bbci.co.uk/news/india/rss.xml")
+                    google(topic, "India national news")
                     add(topic, "https://www.thehindu.com/news/national/feeder/default.rss")
                     add(topic, "https://indianexpress.com/section/india/feed/")
-                    add(topic, "https://news.google.com/rss/search?q=${enc("India latest news when:2d")}&hl=en-IN&gl=IN&ceid=IN:en", false)
+                    add(topic, "https://feeds.bbci.co.uk/news/world/asia/india/rss.xml")
+                    add(topic, "https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml")
+                    add(topic, "https://www.indiatoday.in/rss/1206514")
                 }
                 "world", "international" -> {
+                    google(topic, "world international news")
                     add(topic, "https://feeds.bbci.co.uk/news/world/rss.xml")
                     add(topic, "https://www.theguardian.com/world/rss")
-                    add(topic, "https://www.thehindu.com/news/international/feeder/default.rss")
-                    add(topic, "https://news.google.com/rss/search?q=${enc("world news when:2d")}&hl=en-IN&gl=IN&ceid=IN:en", false)
+                    add(topic, "https://www.hindustantimes.com/feeds/rss/world-news/rssfeed.xml")
                 }
                 else -> {
-                    val query = if (key in setOf("transport", "mobility", "traffic", "transit", "road"))
-                        "(transport OR mobility OR metro OR railway OR bus OR traffic OR highway OR aviation OR port) India when:2d"
-                    else "$topic when:2d"
-                    add(topic, "https://news.google.com/rss/search?q=${enc(query)}&hl=en-IN&gl=IN&ceid=IN:en", false)
+                    val query = when {
+                        listOf("transport", "mobility", "traffic", "transit", "road").any { key.contains(it) } ->
+                            "(transport OR mobility OR metro OR railway OR bus OR traffic OR highway OR aviation OR port) India"
+                        listOf("architecture", "urban", "planning", "design", "building").any { key.contains(it) } ->
+                            "\"$topic\" India city development"
+                        else -> "$topic India"
+                    }
+                    google(topic, query)
                 }
             }
             when {
-                listOf("architecture", "design", "building", "urban", "planning").any { key.contains(it) } -> {
-                    add(topic, "https://www.archdaily.com/rss"); add(topic, "https://www.dezeen.com/feed/"); add(topic, "https://www.theguardian.com/cities/rss")
+                listOf("architecture", "design", "building").any { key.contains(it) } -> {
+                    add(topic, "https://www.archdaily.com/rss")
+                    add(topic, "https://www.dezeen.com/feed/")
+                    add(topic, "https://www.theguardian.com/cities/rss")
+                    add(topic, "https://indianexpress.com/section/lifestyle/art-and-culture/feed/")
+                }
+                listOf("urban", "planning").any { key.contains(it) } -> {
+                    add(topic, "https://www.theguardian.com/cities/rss")
+                    add(topic, "https://indianexpress.com/section/cities/feed/")
+                    add(topic, "https://www.thehindu.com/news/cities/feeder/default.rss")
                 }
                 listOf("transport", "mobility", "traffic", "transit", "road").any { key.contains(it) } -> {
-                    add(topic, "https://www.theguardian.com/uk/transport/rss"); add(topic, "https://indianexpress.com/section/cities/feed/"); add(topic, "https://www.thehindu.com/news/cities/feeder/default.rss")
+                    add(topic, "https://indianexpress.com/section/cities/feed/")
+                    add(topic, "https://www.thehindu.com/news/cities/feeder/default.rss")
+                    add(topic, "https://www.theguardian.com/uk/transport/rss")
                 }
                 listOf("climate", "environment", "sustainability").any { key.contains(it) } -> {
-                    add(topic, "https://www.theguardian.com/environment/climate-crisis/rss"); add(topic, "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml")
+                    add(topic, "https://www.theguardian.com/environment/climate-crisis/rss")
+                    add(topic, "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml")
                 }
                 listOf("technology", "tech", "science", "space").any { key.contains(it) } -> {
-                    add(topic, "https://www.theguardian.com/technology/rss"); add(topic, "https://feeds.bbci.co.uk/news/technology/rss.xml")
+                    add(topic, "https://www.theguardian.com/technology/rss")
+                    add(topic, "https://feeds.bbci.co.uk/news/technology/rss.xml")
                 }
                 listOf("business", "economy", "finance", "market").any { key.contains(it) } -> {
-                    add(topic, "https://www.thehindu.com/business/feeder/default.rss"); add(topic, "https://feeds.bbci.co.uk/news/business/rss.xml")
+                    add(topic, "https://www.thehindu.com/business/feeder/default.rss")
+                    add(topic, "https://feeds.bbci.co.uk/news/business/rss.xml")
                 }
             }
         }
@@ -327,30 +413,48 @@ internal object NewsRepository {
 
     private fun readFeed(feed: Feed): List<NewsStory> {
         val connection = (URL(feed.url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 2800; readTimeout = 3500; requestMethod = "GET"; instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "ECHO/1.0 (Android news reader)")
+            connectTimeout = 6000
+            readTimeout = 8000
+            requestMethod = "GET"
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36 ECHO/1.0")
             setRequestProperty("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5")
+            setRequestProperty("Accept-Language", "en-IN,en;q=0.9")
         }
         try {
-            if (connection.responseCode !in 200..299) return emptyList()
+            val responseCode = connection.responseCode
+            if (responseCode !in 200..299) throw java.io.IOException("HTTP $responseCode")
             connection.inputStream.use { input ->
-                val parser = Xml.newPullParser().apply { setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true); setInput(input, "UTF-8") }
+                val parser = Xml.newPullParser().apply {
+                    setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+                    setInput(input, "UTF-8")
+                }
                 val items = mutableListOf<NewsStory>()
                 var event = parser.eventType
                 var inItem = false
-                var title = ""; var link = ""; var summary = ""; var date = ""; var source = ""
+                var title = ""
+                var link = ""
+                var summary = ""
+                var publishedDate = ""
+                var updatedDate = ""
+                var source = ""
                 val images = mutableListOf<Pair<String, Int>>()
                 fun image(raw: String?, score: Int) {
                     if (feed.trustRssImages && isUsableImage(raw) && !isBadImage(raw)) images += raw!!.trim() to score
                 }
-                while (event != XmlPullParser.END_DOCUMENT && items.size < 50) {
+
+                while (event != XmlPullParser.END_DOCUMENT && items.size < 100) {
                     if (event == XmlPullParser.START_TAG) {
-                        val tag = parser.name.substringAfter(':').lowercase()
-                        val attrs = (0 until parser.attributeCount).associate { i -> parser.getAttributeName(i).substringAfter(':').lowercase() to parser.getAttributeValue(i) }
+                        val tag = parser.name.substringAfterLast(':').lowercase(Locale.ROOT)
+                        val attrs = (0 until parser.attributeCount).associate { index ->
+                            parser.getAttributeName(index).substringAfterLast(':').lowercase(Locale.ROOT) to parser.getAttributeValue(index)
+                        }
                         if (tag == "item" || tag == "entry") {
-                            inItem = true; title = ""; link = ""; summary = ""; date = ""; source = ""; images.clear()
+                            inItem = true
+                            title = ""; link = ""; summary = ""; publishedDate = ""; updatedDate = ""; source = ""
+                            images.clear()
                         } else if (inItem) {
-                            val type = attrs["type"].orEmpty().lowercase()
+                            val type = attrs["type"].orEmpty().lowercase(Locale.ROOT)
                             val mediaUrl = attrs["url"] ?: attrs["href"] ?: attrs["src"]
                             when (tag) {
                                 "title" -> title = parser.nextTextSafe().plain()
@@ -358,7 +462,8 @@ internal object NewsRepository {
                                     val href = attrs["href"]
                                     val rel = attrs["rel"]
                                     if (feed.trustRssImages && type.startsWith("image/")) image(href ?: attrs["url"], 100)
-                                    if (!href.isNullOrBlank() && (rel == null || rel == "alternate")) link = href else if (href.isNullOrBlank()) link = parser.nextTextSafe().trim()
+                                    if (!href.isNullOrBlank() && (rel == null || rel == "alternate")) link = href
+                                    else if (href.isNullOrBlank()) link = parser.nextTextSafe().trim()
                                 }
                                 "description", "summary", "content", "encoded" -> {
                                     val value = parser.nextTextSafe()
@@ -371,19 +476,36 @@ internal object NewsRepository {
                                 "enclosure", "thumbnail" -> if (type.startsWith("image/") || isUsableImage(mediaUrl)) {
                                     image(mediaUrl, if (tag == "enclosure") 90 else 45)
                                 }
-                                "pubdate", "published", "updated", "date", "issued" -> date = parser.nextTextSafe()
+                                "pubdate", "published", "issued", "date", "created" -> {
+                                    val candidate = parser.nextTextSafe().trim()
+                                    if (publishedDate.isBlank() && candidate.isNotBlank()) publishedDate = candidate
+                                }
+                                "updated", "modified" -> {
+                                    val candidate = parser.nextTextSafe().trim()
+                                    if (updatedDate.isBlank() && candidate.isNotBlank()) updatedDate = candidate
+                                }
                                 "source" -> source = parser.nextTextSafe().plain()
-                                else -> if (feed.trustRssImages && (tag.contains("thumbnail") || tag.contains("image") || type.startsWith("image/"))) image(mediaUrl, 50)
+                                else -> if (feed.trustRssImages && (tag.contains("thumbnail") || tag.contains("image") || type.startsWith("image/"))) {
+                                    image(mediaUrl, 50)
+                                }
                             }
                         }
                     } else if (event == XmlPullParser.END_TAG) {
-                        val tag = parser.name.substringAfter(':').lowercase()
+                        val tag = parser.name.substringAfterLast(':').lowercase(Locale.ROOT)
                         if (tag == "item" || tag == "entry") {
                             inItem = false
-                            val safeLink = link.trim()
-                            if (title.isNotBlank() && safeLink.startsWith("http") && date.isNotBlank()) {
-                                val best = images.maxByOrNull { it.second }?.first
-                                items += NewsStory(title.plain().take(240), summary.plain().take(260), safeLink, best, source.ifBlank { hostName(safeLink) }, feed.topic, date.trim())
+                            val rawLink = link.trim()
+                            val resolvedLink = runCatching { URL(URL(feed.url), rawLink).toString() }.getOrDefault(rawLink)
+                            val date = publishedDate.ifBlank { updatedDate }
+                            if (title.isNotBlank() &&
+                                (resolvedLink.startsWith("https://") || resolvedLink.startsWith("http://")) &&
+                                date.isNotBlank()
+                            ) {
+                                val bestImage = images.maxByOrNull { it.second }?.first
+                                items += NewsStory(
+                                    title.plain().take(240), summary.plain().take(260), resolvedLink,
+                                    bestImage, source.ifBlank { hostName(resolvedLink) }, feed.topic, date
+                                )
                             }
                         }
                     }
@@ -391,7 +513,9 @@ internal object NewsRepository {
                 }
                 return items
             }
-        } finally { connection.disconnect() }
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun extractPublisherImage(articleUrl: String): String? {

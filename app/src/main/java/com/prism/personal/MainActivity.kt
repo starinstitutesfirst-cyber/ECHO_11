@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -57,6 +58,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,6 +99,7 @@ private val EchoColors = darkColorScheme(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (NewsNotifications.isEnabled(this) && NewsNotifications.canPost(this)) NewsNotifications.schedule(this)
         setContent { EchoApp() }
     }
 }
@@ -137,12 +140,13 @@ private fun EchoApp() {
     var editTopic by remember { mutableStateOf<String?>(null) }
     var editValue by remember { mutableStateOf("") }
     var topicError by remember { mutableStateOf("") }
-    var notificationsEnabled by remember { mutableStateOf(NewsNotifications.isEnabled(context)) }
+    var notificationsEnabled by remember { mutableStateOf(NewsNotifications.isEnabled(context) && NewsNotifications.canPost(context)) }
     var backupStatus by remember { mutableStateOf("") }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        notificationsEnabled = granted
-        NewsNotifications.setEnabled(context, granted)
-        if (granted) NewsNotifications.schedule(context) else NewsNotifications.cancel(context)
+        val allowed = granted && NewsNotifications.canPost(context)
+        notificationsEnabled = allowed
+        NewsNotifications.setEnabled(context, allowed)
+        if (allowed) NewsNotifications.schedule(context) else NewsNotifications.cancel(context)
     }
     val backupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -188,7 +192,7 @@ private fun EchoApp() {
                 sequence = sequence + additions
                 if (sequence.isEmpty()) sequence = topicStories(source = mergedStories).filterNot { isStoryViewed(it, viewed) }.map { it.feedId() }
                 if (mergedStories.none { it.isFreshForUi() && (selectedTopic == "All" || it.category.equals(selectedTopic, true)) }) {
-                    message = "No qualifying stories are available for this topic in the last 48 hours."
+                    message = NewsRepository.lastRefreshStatus(context).ifBlank { "No qualifying stories were found in the last 48 hours. Refresh to try the sources again." }
                 }
             } catch (_: Exception) {
                 message = "Couldn't refresh right now. Your cached briefing is still available."
@@ -224,10 +228,9 @@ private fun EchoApp() {
         viewed = updatedViewed
         val updatedHistory = (listOf(story) + history).distinctBy { it.feedId() }.take(300)
         history = updatedHistory
-        scope.launch(Dispatchers.IO) {
-            NewsRepository.saveViewed(context, updatedViewed)
-            NewsRepository.saveHistory(context, updatedHistory)
-        }
+        // apply() updates SharedPreferences in memory immediately, so closing the app cannot cancel a read-marker coroutine.
+        NewsRepository.saveViewed(context, updatedViewed)
+        NewsRepository.saveHistory(context, updatedHistory)
     }
 
     LaunchedEffect(Unit) {
@@ -283,6 +286,11 @@ private fun EchoApp() {
                                 NewsNotifications.cancel(context)
                             } else if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else if (!NewsNotifications.canPost(context)) {
+                                notificationsEnabled = false
+                                NewsNotifications.setEnabled(context, false)
+                                NewsNotifications.cancel(context)
+                                message = "Allow ECHO notifications in Android app settings, then enable them here."
                             } else {
                                 notificationsEnabled = true
                                 NewsNotifications.setEnabled(context, true)
@@ -507,42 +515,18 @@ private fun DiscoverView(
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
                 loading = {
-                    Box(
-                        Modifier.fillMaxSize().background(
-                            Brush.linearGradient(listOf(Color(0xFF1C304A), Color(0xFF0A1220), Ink))
-                        ),
-                        contentAlignment = Alignment.Center
-                    ) { CircularProgressIndicator(color = Blue, strokeWidth = 2.dp) }
+                    Image(painterResource(R.drawable.echo_news_placeholder), "ECHO image placeholder",
+                        Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 },
                 error = {
-                    Box(
-                        Modifier.fillMaxSize().background(Color(0xFF101923)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "PUBLISHER IMAGE UNAVAILABLE",
-                            color = Color(0xFFC9D8EB),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.4.sp
-                        )
-                    }
+                    Image(painterResource(R.drawable.echo_news_placeholder), "ECHO image placeholder",
+                        Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 },
                 success = { SubcomposeAsyncImageContent() }
             )
         } else {
-            Box(
-                Modifier.fillMaxSize().background(Color(0xFF101923)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    "ECHO  •  NEWS BRIEFING",
-                    color = Color(0xFFC9D8EB),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 2.sp
-                )
-            }
+            Image(painterResource(R.drawable.echo_news_placeholder), "ECHO image placeholder",
+                Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
 
         Column(
@@ -765,7 +749,11 @@ private fun CollectionView(title: String, entries: List<NewsStory>, onBack: () -
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(visible, key = { it.feedId() }) { story ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Panel).clickable { onOpen(story) }.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
-                    AsyncImage(model = ImageRequest.Builder(LocalContext.current).data(story.image).size(320, 240).crossfade(false).build(), contentDescription = null, modifier = Modifier.size(82.dp, 76.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+                    if (story.image.isNullOrBlank()) {
+                        Image(painterResource(R.drawable.echo_news_placeholder), "ECHO placeholder", Modifier.size(82.dp, 76.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+                    } else {
+                        SubcomposeAsyncImage(model = ImageRequest.Builder(LocalContext.current).data(story.image).size(320, 240).crossfade(false).build(), contentDescription = null, modifier = Modifier.size(82.dp, 76.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop, error = { Image(painterResource(R.drawable.echo_news_placeholder), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) })
+                    }
                     Column(Modifier.weight(1f).padding(horizontal = 11.dp)) {
                         Text(story.category.uppercase(), color = Blue, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                         Text(story.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
