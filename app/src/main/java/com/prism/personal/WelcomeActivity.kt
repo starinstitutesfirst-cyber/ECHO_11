@@ -32,6 +32,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -114,7 +116,7 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
         }
 
         Box(Modifier.fillMaxWidth().height(405.dp).clip(RoundedCornerShape(27.dp))) {
-            EchoFallbackImage(heroBackdropKey,Modifier.fillMaxSize())
+            AsyncImage(model=ImageRequest.Builder(context).data("https://upload.wikimedia.org/wikipedia/commons/thumb/f/ff/Chennai_Central_%28Front_Entrance_at_Night_time%29.jpg/1280px-Chennai_Central_%28Front_Entrance_at_Night_time%29.jpg").crossfade(true).build(),contentDescription="MGR Chennai Central at night",modifier=Modifier.fillMaxSize(),contentScale=androidx.compose.ui.layout.ContentScale.Crop,placeholder=androidx.compose.ui.res.painterResource(R.drawable.echo_news_placeholder),error=androidx.compose.ui.res.painterResource(R.drawable.echo_news_placeholder))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                 listOf(Color(0x12040A12),Color(0x38040A12),Color(0xF0080F19))
             )))
@@ -127,9 +129,9 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
                     }
                 }
                 Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                    Text(chennaiGreeting(),color=Color(0xFFE4ECF8),fontSize=13.sp,fontWeight=FontWeight.SemiBold)
+                    Text("Greetings Tamilazhagan A",color=Color(0xFFFFD5B0),fontSize=15.sp,fontWeight=FontWeight.Bold)
                     Text("Chennai,\nin perspective.",color=Color.White,fontSize=39.sp,lineHeight=42.sp,fontWeight=FontWeight.ExtraBold,letterSpacing=(-1.1).sp)
-                    Text("The city's systems. The numbers behind its everyday life.",color=Color(0xFFE0E8F3),fontSize=13.sp,lineHeight=19.sp)
+                    Text("Big city energy. Bigger planning questions. Let's decode Chennai.",color=Color(0xFFE0E8F3),fontSize=13.sp,lineHeight=19.sp)
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(temperature,color=Color.White,fontSize=34.sp,fontWeight=FontWeight.ExtraBold)
