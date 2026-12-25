@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -129,7 +130,7 @@ private fun EchoApp() {
     var history by remember { mutableStateOf(emptyList<NewsStory>()) }
     var viewed by remember { mutableStateOf(emptySet<String>()) }
     var selectedTopic by remember { mutableStateOf("All") }
-    var tab by remember { mutableStateOf("Discover") }
+    var tab by remember { mutableStateOf("Home") }
     var sequence by remember { mutableStateOf(emptyList<String>()) }
     var cursor by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
@@ -144,12 +145,15 @@ private fun EchoApp() {
     var notificationsEnabled by remember { mutableStateOf(NewsNotifications.isEnabled(context) && NewsNotifications.canPost(context)) }
     var notificationStatus by remember { mutableStateOf("") }
     var backupStatus by remember { mutableStateOf("") }
+    var dashboardSnapshot by remember { mutableStateOf<ChennaiDashboardSnapshot?>(null) }
+    var dashboardRefreshing by remember { mutableStateOf(false) }
+    var dashboardError by remember { mutableStateOf("") }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val allowed = granted && NewsNotifications.canPost(context)
         notificationsEnabled = allowed
         NewsNotifications.setEnabled(context, allowed)
         if (allowed) {
-            notificationStatus = "Daily checks are scheduled. ECHO will alert you when newly published stories arrive."
+            notificationStatus = "One grouped headline digest is scheduled every 30 minutes when new stories arrive."
             NewsNotifications.schedule(context)
         } else {
             notificationStatus = "Notification permission is not available. Check Android app notification settings."
@@ -179,6 +183,27 @@ private fun EchoApp() {
         val stamp = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())
         backupLauncher.launch("ECHO_Backup_$stamp.xlsx")
     }
+    fun refreshDashboard() {
+        if (dashboardRefreshing) return
+        dashboardRefreshing = true
+        dashboardError = ""
+        scope.launch {
+            try {
+                dashboardSnapshot = ChennaiDashboardRepository.refresh(context)
+                if (dashboardSnapshot == null) dashboardError = "Chennai data is temporarily unavailable."
+            } catch (error: Exception) {
+                dashboardError = "Dashboard update failed. Showing the last saved readings where available."
+                if (dashboardSnapshot == null) {
+                    dashboardSnapshot = withContext(Dispatchers.IO) {
+                        ChennaiDashboardRepository.loadCached(context)
+                    }
+                }
+            } finally {
+                dashboardRefreshing = false
+            }
+        }
+    }
+
 
     fun topicStories(source: List<NewsStory> = stories, topic: String = selectedTopic): List<NewsStory> =
         source.filter { topic == "All" || it.category.equals(topic, true) }
@@ -239,6 +264,21 @@ private fun EchoApp() {
         // apply() updates SharedPreferences in memory immediately, so closing the app cannot cancel a read-marker coroutine.
         NewsRepository.saveViewed(context, updatedViewed)
         NewsRepository.saveHistory(context, updatedHistory)
+    }
+
+    LaunchedEffect(Unit) {
+        dashboardSnapshot = withContext(Dispatchers.IO) {
+            ChennaiDashboardRepository.loadCached(context)
+        }
+    }
+
+    LaunchedEffect(tab) {
+        if (tab == "Home") {
+            val lastFetch = dashboardSnapshot?.fetchedAt ?: 0L
+            if (lastFetch == 0L || System.currentTimeMillis() - lastFetch > 20L * 60L * 1000L) {
+                refreshDashboard()
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -326,6 +366,16 @@ private fun EchoApp() {
     MaterialTheme(colorScheme = EchoColors) {
         Surface(Modifier.fillMaxSize(), color = Ink) {
             when (tab) {
+                "Home" -> HomeDashboardView(
+                    snapshot = dashboardSnapshot,
+                    refreshing = dashboardRefreshing,
+                    error = dashboardError,
+                    onRefresh = { refreshDashboard() },
+                    onDiscover = { tab = "Discover" },
+                    onSaved = { tab = "Saved" },
+                    onHistory = { tab = "History" },
+                    onSettings = { tab = "Settings" }
+                )
                 "Settings" -> {
                     SettingsView(
                         topics = topics,
@@ -352,7 +402,7 @@ private fun EchoApp() {
                                 NewsNotifications.schedule(context)
                             }
                         },
-                        onBack = { tab = "Discover" },
+                        onBack = { tab = "Home" },
                         onAdd = { newTopic = ""; topicError = ""; showAdd = true },
                         onEdit = { editTopic = it; editValue = it },
                         onRemove = { value ->
@@ -444,7 +494,7 @@ private fun EchoApp() {
                 "Saved", "History" -> CollectionView(
                     title = tab,
                     entries = if (tab == "Saved") saved else history,
-                    onBack = { tab = "Discover" },
+                    onBack = { tab = "Home" },
                     onOpen = { openStory(context, it) },
                     onRemove = { story ->
                         if (tab == "Saved") {
@@ -476,6 +526,7 @@ private fun EchoApp() {
                                 saved = updatedSaved
                                 scope.launch(Dispatchers.IO) { NewsRepository.saveSaved(context, updatedSaved) }
                             },
+                            onHome = { tab = "Home" },
                             onDiscover = { tab = "Discover" },
                             onHistory = { tab = "History" },
                             onSaved = { tab = "Saved" },
@@ -550,6 +601,7 @@ private fun DiscoverView(
     onNextTopic: () -> Unit,
     onPreviousTopic: () -> Unit,
     onSave: () -> Unit,
+    onHome: () -> Unit,
     onDiscover: () -> Unit,
     onHistory: () -> Unit,
     onSaved: () -> Unit,
@@ -560,6 +612,7 @@ private fun DiscoverView(
     var dy by remember(story.feedId()) { mutableFloatStateOf(0f) }
     var imageRetryCount by remember(story.feedId()) { mutableIntStateOf(0) }
     val context = LocalContext.current
+    val imageFallback = remember(story.feedId()) { randomEchoPlaceholder() }
     val headlineShadow = TextStyle(
         shadow = Shadow(
             color = Color.Black.copy(alpha = 0.88f),
@@ -610,9 +663,9 @@ private fun DiscoverView(
                 contentDescription = "Editorial image for ${story.title}",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
-                placeholder = painterResource(R.drawable.echo_news_placeholder),
-                error = painterResource(R.drawable.echo_news_placeholder),
-                fallback = painterResource(R.drawable.echo_news_placeholder),
+                placeholder = painterResource(imageFallback),
+                error = painterResource(imageFallback),
+                fallback = painterResource(imageFallback),
                 onError = {
                     if (imageRetryCount < 3) {
                         imageRetryCount += 1
@@ -621,7 +674,7 @@ private fun DiscoverView(
                 }
             )
         } else {
-            Image(painterResource(R.drawable.echo_news_placeholder), "ECHO image placeholder",
+            Image(painterResource(imageFallback), "ECHO image placeholder",
                 Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
 
@@ -786,7 +839,8 @@ private fun DiscoverView(
                     horizontalArrangement = Arrangement.SpaceAround,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    EditorialNavItem("Discover", Icons.Default.Home, true, onDiscover)
+                    EditorialNavItem("Home", Icons.Default.Home, false, onHome)
+                    EditorialNavItem("Discover", Icons.Default.Explore, true, onDiscover)
                     EditorialNavItem("Saved", Icons.Default.BookmarkBorder, false, onSaved)
                     EditorialNavItem("History", Icons.Default.History, false, onHistory)
                     EditorialNavItem("Settings", Icons.Default.Settings, false, onSettings)
@@ -857,11 +911,12 @@ private fun CollectionView(title: String, entries: List<NewsStory>, onBack: () -
         if (visible.isEmpty()) Text("Nothing here yet.", color = Muted, modifier = Modifier.padding(top = 22.dp))
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(visible, key = { it.feedId() }) { story ->
+                val imageFallback = remember(story.feedId()) { randomEchoPlaceholder() }
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Panel).clickable { onOpen(story) }.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (story.image.isNullOrBlank()) {
-                        Image(painterResource(R.drawable.echo_news_placeholder), "ECHO placeholder", Modifier.size(82.dp, 76.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+                        Image(painterResource(imageFallback), "ECHO placeholder", Modifier.size(82.dp, 76.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
                     } else {
-                        SubcomposeAsyncImage(model = ImageRequest.Builder(LocalContext.current).data(story.image).size(320, 240).crossfade(false).build(), contentDescription = null, modifier = Modifier.size(82.dp, 76.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop, error = { Image(painterResource(R.drawable.echo_news_placeholder), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) })
+                        SubcomposeAsyncImage(model = ImageRequest.Builder(LocalContext.current).data(story.image).size(320, 240).crossfade(false).build(), contentDescription = null, modifier = Modifier.size(82.dp, 76.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop, error = { Image(painterResource(imageFallback), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) })
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 11.dp)) {
                         Text(story.category.uppercase(), color = Blue, fontSize = 9.sp, fontWeight = FontWeight.Bold)
@@ -900,11 +955,11 @@ private fun SettingsView(
                 Column(Modifier.weight(1f)) {
                     Text("Notifications", color = Color(0xFFF8FAFF), fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(3.dp))
-                    Text("Daily alert when fresh stories are available", color = Color(0xFFE1E8F0), fontSize = 12.sp, lineHeight = 17.sp)
+                    Text("One combined headline digest every 30 minutes", color = Color(0xFFE1E8F0), fontSize = 12.sp, lineHeight = 17.sp)
                 }
                 Switch(checked = notificationsEnabled, onCheckedChange = onNotificationToggle)
             }
-            Text("ECHO checks your selected topics once a day and only alerts when it finds new stories. Android notification permission is required.", color = Color(0xFFD6E0ED), fontSize = 11.sp, lineHeight = 16.sp)
+            Text("ECHO checks your selected topics every 30 minutes and posts one grouped notification with up to five fresh headlines when new stories are available. Android may defer background checks to manage battery use.", color = Color(0xFFD6E0ED), fontSize = 11.sp, lineHeight = 16.sp)
             if (notificationStatus.isNotBlank()) Text(notificationStatus, color = Color(0xFFB7D2FF), fontSize = 11.sp, lineHeight = 16.sp)
         }
         LazyColumn(Modifier.weight(1f).padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
