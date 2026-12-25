@@ -850,7 +850,7 @@ private fun CollectionView(title: String, entries: List<NewsStory>, onBack: () -
             Text(title, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f)); Text("${visible.size}", color = Muted, fontSize = 12.sp)
         }
-        if (title == "Saved") Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        if (title == "Saved" || title == "History") Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             filters.forEach { item -> Surface(color = if (filter == item) Blue else Panel, shape = RoundedCornerShape(20.dp), modifier = Modifier.clickable { filter = item }) { Text(item, color = if (filter == item) Ink else Color.White, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)) } }
         }
         if (visible.isEmpty()) Text("Nothing here yet.", color = Muted, modifier = Modifier.padding(top = 22.dp))
