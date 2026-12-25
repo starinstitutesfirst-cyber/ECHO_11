@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
 internal object NewsNotifications {
     private const val PREFS = "prism_final"
     private const val ENABLED_KEY = "notifications_enabled"
-    private const val CHANNEL_ID = "echo_daily_briefing"
+    private const val CHANNEL_ID = "echo_headline_briefing_v2"
     private const val WORK_NAME = "echo_daily_briefing_check"
     private const val NOTIFICATION_ID = 1108
     private const val IMMEDIATE_WORK_NAME = "echo_briefing_check_now"
@@ -55,7 +55,7 @@ internal object NewsNotifications {
         createChannel(context)
         if (!isEnabled(context) || !canPost(context)) return
         val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-        val periodic = PeriodicWorkRequestBuilder<NewsBriefingWorker>(24, TimeUnit.HOURS)
+        val periodic = PeriodicWorkRequestBuilder<NewsBriefingWorker>(30, TimeUnit.MINUTES)
             .setConstraints(constraints).build()
         val manager = WorkManager.getInstance(context)
         manager.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, periodic)
@@ -75,10 +75,10 @@ internal object NewsNotifications {
             val manager = context.getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Daily briefing",
+                "ECHO headline briefing",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Alerts when new stories arrive in your ECHO topics."
+                description = "One consolidated alert every 30 minutes with new headlines from your ECHO topics."
             }
             manager.createNotificationChannel(channel)
         }
@@ -105,18 +105,25 @@ internal object NewsNotifications {
         val openApp = PendingIntent.getActivity(
             context,
             1108,
-            Intent(context, MainActivity::class.java).apply {
+            Intent(context, WelcomeActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val count = stories.size
-        val firstHeadline = stories.first().title
+        val headlineLines = stories.take(6).map { it.title }
+        val inbox = NotificationCompat.InboxStyle()
+            .setBigContentTitle("$count new headlines in ECHO")
+            .setSummaryText("Your 30-minute topic briefing")
+        headlineLines.forEach { inbox.addLine(it) }
+
+        // One stable notification replaces the previous briefing at each check.
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_echo_notification)
-            .setContentTitle("$count new " + if (count == 1) "story in ECHO" else "stories in ECHO")
-            .setContentText(firstHeadline)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(firstHeadline))
+            .setContentTitle("$count new headlines in ECHO")
+            .setContentText(headlineLines.take(2).joinToString(" · ").take(180))
+            .setStyle(inbox)
+            .setNumber(count)
             .setContentIntent(openApp)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
