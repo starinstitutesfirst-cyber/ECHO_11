@@ -385,6 +385,13 @@ private fun EchoApp() {
                             NewsRepository.saveTopics(context, updated)
                             if (selectedTopic == value) selectTopic(updated.firstOrNull().orEmpty())
                             refresh(updated)
+                        },
+                        onMove = { from, to ->
+                            if (from in topics.indices && to in topics.indices) {
+                                val updated = topics.toMutableList().apply { add(to, removeAt(from)) }
+                                topics = updated
+                                NewsRepository.saveTopics(context, updated)
+                            }
                         }
                     )
                     if (showAdd) {
@@ -915,64 +922,91 @@ private fun SettingsView(
     onBack: () -> Unit,
     onAdd: () -> Unit,
     onEdit: (String) -> Unit,
-    onRemove: (String) -> Unit
+    onRemove: (String) -> Unit,
+    onMove: (Int, Int) -> Unit
 ) {
+    var showTopicEditor by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 18.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("‹", color = Blue, fontSize = 32.sp, modifier = Modifier.clickable { onBack() }.padding(end = 12.dp))
-            Text("Settings", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f)); TextButton(onClick = onAdd) { Text("+ Add", color = Blue) }
+            Text("‹", color = Blue, fontSize = 32.sp, modifier = Modifier.clickable {
+                if (showTopicEditor) showTopicEditor = false else onBack()
+            }.padding(end = 12.dp))
+            Text(if (showTopicEditor) "Topics" else "Settings", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            if (showTopicEditor) TextButton(onClick = onAdd) { Text("+ Add topic", color = Blue) }
         }
-        Text("Manage the topics that shape your briefing.", color = Color(0xFFE1E8F0), fontSize = 13.sp)
-        Column(Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(14.dp)).background(Panel).padding(15.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Notifications", color = Color(0xFFF8FAFF), fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(3.dp))
-                    Text("One grouped headline alert every 30 minutes", color = Color(0xFFE1E8F0), fontSize = 12.sp, lineHeight = 17.sp)
+        if (showTopicEditor) {
+            Text("Add, rename, rearrange or remove the topics in your briefing.", color = Color(0xFFE1E8F0), fontSize = 13.sp)
+            LazyColumn(Modifier.weight(1f).padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                items(topics, key = { it }) { topic ->
+                    val index = topics.indexOf(topic)
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(horizontal = 13.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(topic, color = Color.White, modifier = Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("↑", color = if (index > 0) Blue else Muted, fontSize = 19.sp,
+                                modifier = Modifier.clickable(enabled = index > 0) { onMove(index, index - 1) }.padding(horizontal = 9.dp))
+                            Text("↓", color = if (index < topics.lastIndex) Blue else Muted, fontSize = 19.sp,
+                                modifier = Modifier.clickable(enabled = index < topics.lastIndex) { onMove(index, index + 1) }.padding(horizontal = 9.dp))
+                        }
+                        Text("Edit", color = Blue, modifier = Modifier.clickable { onEdit(topic) }.padding(horizontal = 8.dp))
+                        Text("Remove", color = Color(0xFFFF9C8E), modifier = Modifier.clickable { onRemove(topic) }.padding(start = 5.dp))
+                    }
                 }
-                Switch(checked = notificationsEnabled, onCheckedChange = onNotificationToggle)
+                if (topics.isEmpty()) item { Text("No topics yet. Add a topic to start your briefing.", color = Muted, modifier = Modifier.padding(12.dp)) }
             }
-            Text("ECHO checks your selected topics every 30 minutes and puts up to six new headlines into one notification. Android may defer checks to protect battery life; notification permission is required.", color = Color(0xFFD6E0ED), fontSize = 11.sp, lineHeight = 16.sp)
-            if (notificationStatus.isNotBlank()) Text(notificationStatus, color = Color(0xFFB7D2FF), fontSize = 11.sp, lineHeight = 16.sp)
-        }
-        LazyColumn(Modifier.weight(1f).padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            item {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(16.dp)) {
-                    Text("Excel backup", color = Color(0xFFF8FAFF), fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(5.dp))
-                    Text("Export your news cache, saved stories, reading history, topics and app state to a workbook.", color = Color(0xFFE1E8F0), fontSize = 12.sp, lineHeight = 18.sp)
-                    Spacer(Modifier.height(11.dp))
-                    Button(onClick = onChooseBackupFolder, colors = ButtonDefaults.buttonColors(containerColor = Blue, contentColor = Ink), shape = RoundedCornerShape(13.dp)) {
-                        Text("Choose nightly backup folder", fontWeight = FontWeight.Bold)
+        } else {
+            Text("Manage your ECHO experience.", color = Color(0xFFE1E8F0), fontSize = 13.sp)
+            LazyColumn(Modifier.weight(1f).padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Panel).clickable { showTopicEditor = true }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Topics", color = Color(0xFFF8FAFF), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(4.dp))
+                            Text("${topics.size} topics · Add, rearrange and remove your interests", color = Color(0xFFE1E8F0), fontSize = 12.sp)
+                        }
+                        Text("›", color = Blue, fontSize = 27.sp)
                     }
-                    Spacer(Modifier.height(7.dp))
-                    Text(automaticBackupStatus, color = Color(0xFFB7D2FF), fontSize = 11.sp, lineHeight = 16.sp)
-                    Spacer(Modifier.height(7.dp))
-                    Button(onClick = onBackup, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34465D), contentColor = Color.White), shape = RoundedCornerShape(13.dp)) {
-                        Text("Export Excel now", fontWeight = FontWeight.Bold)
+                }
+                item {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(15.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Notifications", color = Color(0xFFF8FAFF), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(3.dp))
+                                Text("One grouped headline alert every 30 minutes", color = Color(0xFFE1E8F0), fontSize = 12.sp, lineHeight = 17.sp)
+                            }
+                            Switch(checked = notificationsEnabled, onCheckedChange = onNotificationToggle)
+                        }
+                        Text("ECHO checks your selected topics every 30 minutes and puts up to six new headlines into one notification. Android may defer checks to protect battery life; notification permission is required.", color = Color(0xFFD6E0ED), fontSize = 11.sp, lineHeight = 16.sp)
+                        if (notificationStatus.isNotBlank()) Text(notificationStatus, color = Color(0xFFB7D2FF), fontSize = 11.sp, lineHeight = 16.sp)
                     }
-                    if (backupStatus.isNotBlank()) {
+                }
+                item {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(16.dp)) {
+                        Text("Excel backup", color = Color(0xFFF8FAFF), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(5.dp))
+                        Text("Export your news cache, saved stories, reading history, topics and app state to a workbook.", color = Color(0xFFE1E8F0), fontSize = 12.sp, lineHeight = 18.sp)
+                        Spacer(Modifier.height(11.dp))
+                        Button(onClick = onChooseBackupFolder, colors = ButtonDefaults.buttonColors(containerColor = Blue, contentColor = Ink), shape = RoundedCornerShape(13.dp)) { Text("Choose nightly backup folder", fontWeight = FontWeight.Bold) }
                         Spacer(Modifier.height(7.dp))
-                        Text(backupStatus, color = Color(0xFFD6E6FF), fontSize = 11.sp, lineHeight = 16.sp)
+                        Text(automaticBackupStatus, color = Color(0xFFB7D2FF), fontSize = 11.sp, lineHeight = 16.sp)
+                        Spacer(Modifier.height(7.dp))
+                        Button(onClick = onBackup, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34465D), contentColor = Color.White), shape = RoundedCornerShape(13.dp)) { Text("Export Excel now", fontWeight = FontWeight.Bold) }
+                        if (backupStatus.isNotBlank()) {
+                            Spacer(Modifier.height(7.dp))
+                            Text(backupStatus, color = Color(0xFFD6E6FF), fontSize = 11.sp, lineHeight = 16.sp)
+                        }
+                        Text("Android will let you choose the folder and file name.", color = Color(0xFFBFCDE0), fontSize = 10.sp)
                     }
-                    Text("Android will let you choose the folder and file name.", color = Color(0xFFBFCDE0), fontSize = 10.sp)
                 }
-            }
-            items(topics, key = { it }) { topic ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(topic, color = Color.White, modifier = Modifier.weight(1f), fontWeight = FontWeight.Medium)
-                    Text("Edit", color = Blue, modifier = Modifier.clickable { onEdit(topic) }.padding(horizontal = 9.dp))
-                    Text("Remove", color = Blue, modifier = Modifier.clickable { onRemove(topic) }.padding(start = 8.dp))
-                }
-            }
-            item {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(15.dp)) {
-                    Text("About ECHO", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
-                    Text("ECHO collects recent headlines from publisher RSS feeds and topic searches. Discover only includes stories with a verifiable publication time within 48 hours. Some publishers do not expose article images; those stories use a neutral placeholder rather than a logo or unrelated image.", color = Color(0xFFE1E8F0), fontSize = 12.sp, lineHeight = 18.sp)
-                    Spacer(Modifier.height(9.dp))
-                    Text("Open-source components: AndroidX, Jetpack Compose, Kotlin and Coil. Apache License 2.0.", color = Color(0xFFE1E8F0), fontSize = 11.sp)
+                item {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(15.dp)) {
+                        Text("About ECHO", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        Text("ECHO collects recent headlines from publisher RSS feeds and topic searches. Discover only includes stories with a verifiable publication time within 48 hours. Some publishers do not expose article images; those stories use a neutral placeholder rather than a logo or unrelated image.", color = Color(0xFFE1E8F0), fontSize = 12.sp, lineHeight = 18.sp)
+                        Spacer(Modifier.height(9.dp))
+                        Text("Open-source components: AndroidX, Jetpack Compose, Kotlin and Coil. Apache License 2.0.", color = Color(0xFFE1E8F0), fontSize = 11.sp)
+                    }
                 }
             }
         }
