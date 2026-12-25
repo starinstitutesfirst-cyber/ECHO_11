@@ -145,7 +145,7 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
                         Text(temperature,color=Color.White,fontSize=43.sp,fontWeight=FontWeight.ExtraBold)
                         Column(Modifier.padding(bottom=7.dp)) {
                             Text("CURRENT TEMPERATURE",color=Color(0xFFCBDAEE),fontSize=9.sp,fontWeight=FontWeight.Bold,letterSpacing=0.8.sp)
-                            Text(data?.feelsLikeC?.let { "Feels like ${it.toInt()}°C" } ?: "Weather model · Chennai",color=Color(0xFFD6E4F8),fontSize=11.sp)
+                            Text(data?.feelsLikeC?.let { "Feels like ${it.toInt()}°C" } ?: "Unavailable",color=Color(0xFFD6E4F8),fontSize=11.sp)
                         }
                     }
                 }
@@ -154,14 +154,14 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
         Text("THE CITY AT A GLANCE",color=Color(0xFFB9D2FF),fontWeight=FontWeight.Bold,fontSize=10.sp,letterSpacing=1.4.sp)
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             CityMetricCard(Modifier.weight(1f),"MODELLED AQI",aqi,
-                data?.pm25?.let { "PM2.5 ${formatOne(it)} µg/m³" } ?: "CAMS model · US scale",Icons.Filled.Air)
+                data?.pm25?.let { "PM2.5 ${formatOne(it)} µg/m³" } ?: "PM2.5 unavailable",Icons.Filled.Air)
             CityMetricCard(Modifier.weight(1f),"RESERVOIR STORAGE",storage,
-                if(data?.reservoirFullnessPct!=null) "$fullness of $capacity MCFT" else "Six Chennai reservoirs",Icons.Filled.WaterDrop)
+                if(data?.reservoirFullnessPct!=null) "$fullness of $capacity MCFT" else "Unavailable",Icons.Filled.WaterDrop)
         }
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             CityMetricCard(Modifier.weight(1f),"WATER RUNWAY",
                 data?.waterDaysWorstCase?.let { "${formatCompact(it)} days" } ?: "—",
-                "Worst-case · no-rain scenario",Icons.Filled.Cloud)
+                if(data?.waterDaysWorstCase!=null) "Worst-case · no-rain scenario" else "Unavailable",Icons.Filled.Cloud)
             CityMetricCard(Modifier.weight(1f),"RAINFALL · 30 DAYS",
                 data?.rain30DaysMm?.let { "${formatOne(it)} mm" } ?: "—",
                 "Neer Vazhvu published data",Icons.Filled.WbSunny)
@@ -233,18 +233,41 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
         }
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF142033)),shape=RoundedCornerShape(20.dp)) {
             Column(Modifier.padding(15.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                Text("DAILY CITY DATA WATCH",color=Color(0xFFB9D2FF),fontSize=12.sp,fontWeight=FontWeight.Bold,letterSpacing=1.1.sp)
-                Text("A planning-oriented feed guide: live and daily indicators first, with slower datasets clearly labelled.",color=Color(0xFF91A6C1),fontSize=10.sp,lineHeight=15.sp)
-                CityDataFeedRow("Weather & rainfall","Temperature, feels-like, humidity, wind and precipitation","Open-Meteo","Hourly / near-live","LIVE")
-                CityDataFeedRow("Air pollution","AQI, PM2.5 and PM10 (modelled)","Open-Meteo Air Quality · CAMS","Hourly / model update","LIVE")
-                CityDataFeedRow("Reservoir storage","Six-reservoir storage, capacity and fullness","Neer Vazhvu · CMWSSB","Daily publication","DAILY")
-                CityDataFeedRow("30-day rainfall","Rolling rainfall accumulation","Neer Vazhvu","Daily publication","DAILY")
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("CHENNAI CATCHMENT RAINFALL",color=Color.White,fontSize=13.sp,fontWeight=FontWeight.Bold,letterSpacing=0.8.sp)
+                        Text("30-day rainfall anomaly against seasonal normal",color=Color(0xFF91A6C1),fontSize=10.sp)
+                    }
+                    Text(data?.catchmentRainfallDate ?: "—",color=Color(0xFFB9D2FF),fontSize=9.sp)
+                }
+                val rainRows=data?.catchmentRainfall.orEmpty()
+                if(rainRows.isEmpty()) {
+                    Text("Unavailable",color=Color(0xFFFFC58E),fontSize=17.sp,fontWeight=FontWeight.Bold)
+                    Text("Neer Vazhvu catchment rainfall reading could not be parsed. Refresh to retry.",color=Color(0xFF91A6C1),fontSize=10.sp,lineHeight=14.sp)
+                } else {
+                    rainRows.forEach { rain ->
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Text(rain.name,color=Color(0xFFE5ECF7),fontSize=11.sp,modifier=Modifier.weight(1f))
+                            Text(
+                                listOfNotNull(rain.status?.replaceFirstChar { it.uppercase() },rain.anomalyPct?.let { "${formatOne(kotlin.math.abs(it))}%" }).joinToString(" · ").ifBlank { "Unavailable" },
+                                color=when {
+                                    rain.status?.contains("below",true)==true -> Color(0xFFFFC58E)
+                                    rain.status?.contains("above",true)==true -> Color(0xFF8FE0B2)
+                                    else -> Color(0xFFB9D2FF)
+                                },fontSize=11.sp,fontWeight=FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
                 HorizontalDivider(color=Color(0xFF2A3B52))
-                CityDataFeedRow("Metro operations","Line status and service advisories; daily ridership feed not connected","Chennai Metro Rail","As announced","PERIODIC")
-                CityDataFeedRow("MTC network","Routes and service notices; live vehicle positions not connected","MTC / Reclaim City API","API access required","NOT CONNECTED")
-                CityDataFeedRow("Traffic speeds & incidents","Road-segment speeds and incident observations","No verified citywide daily feed connected","Availability varies","NOT CONNECTED")
-                CityDataFeedRow("Road safety & crime","Accident and crime aggregates for planning context","Official police / NCRB publications","Periodic, not daily","PERIODIC")
-                Text("ECHO does not invent missing observations. A feed marked NOT CONNECTED is a future integration candidate, not data currently displayed.",color=Color(0xFF91A6C1),fontSize=9.sp,lineHeight=14.sp)
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Text("Current precipitation",color=Color(0xFFB8C7DB),fontSize=11.sp,modifier=Modifier.weight(1f))
+                    Text(data?.rainNowMm?.let { "${formatOne(it)} mm" } ?: "Unavailable",color=Color.White,fontSize=13.sp,fontWeight=FontWeight.Bold)
+                }
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Text("30-day rainfall total",color=Color(0xFFB8C7DB),fontSize=11.sp,modifier=Modifier.weight(1f))
+                    Text(data?.rain30DaysMm?.let { "${formatOne(it)} mm" } ?: "Not published as a citywide total",color=Color(0xFF91A6C1),fontSize=10.sp,fontWeight=FontWeight.Medium)
+                }
             }
         }
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF142033)),shape=RoundedCornerShape(19.dp)) {
