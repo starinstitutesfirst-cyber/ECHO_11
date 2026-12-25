@@ -6,12 +6,20 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Air
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.LocationCity
@@ -70,202 +78,267 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
     var snapshot by remember { mutableStateOf(ChennaiDashboardRepository.readCache(context)) }
     var refreshing by remember { mutableStateOf(false) }
     var refreshMessage by remember { mutableStateOf("") }
-    val heroBackdropKey=remember { "echo-home-${System.currentTimeMillis()}-${Random.nextInt()}" }
-
     val refreshDashboard:()->Unit = {
         if(!refreshing) scope.launch {
             refreshing=true
-            refreshMessage=""
             try {
                 snapshot=withContext(Dispatchers.IO) { ChennaiDashboardRepository.refresh(context) }
                 refreshMessage="Updated just now"
             } catch (_:Exception) {
-                refreshMessage="Some sources did not respond · showing last saved readings"
+                refreshMessage="Showing last saved readings · some sources did not respond"
             } finally { refreshing=false }
         }
     }
     LaunchedEffect(Unit) { refreshDashboard() }
-
     val data=snapshot
     val storage=data?.reservoirStorageMcft?.let(::formatCompact) ?: "—"
     val capacity=data?.reservoirCapacityMcft?.let(::formatCompact) ?: "—"
     val fullness=data?.reservoirFullnessPct?.let { String.format(Locale.US,"%.1f%%",it) } ?: "—"
-    val temperature=data?.temperatureC?.let { "${it.toInt()}°" } ?: "—"
+    val temperature=data?.temperatureC?.let { "${it.toInt()}°C" } ?: "—"
     val aqi=data?.modelAqi?.toString() ?: "—"
-    val bg=Color(0xFF080F19)
-    val panel=Color(0xFF111E2D)
-    val muted=Color(0xFF9FB0C5)
-    val blue=Color(0xFFB9D2FF)
-    val green=Color(0xFF8FE0B2)
-
-    Column(
-        Modifier.fillMaxSize().background(bg).statusBarsPadding().navigationBarsPadding()
-            .verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=12.dp),
-        verticalArrangement=Arrangement.spacedBy(17.dp)
-    ) {
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("ECHO",color=Color.White,fontSize=27.sp,fontWeight=FontWeight.Black,letterSpacing=3.sp)
-                Text("URBAN INTELLIGENCE",color=muted,fontSize=9.sp,fontWeight=FontWeight.Bold,letterSpacing=2.sp)
-            }
-            Surface(color=Color(0xFF14283A),shape=RoundedCornerShape(30.dp)) {
-                Row(Modifier.padding(horizontal=12.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(green))
-                    Spacer(Modifier.width(7.dp))
-                    Text("CHENNAI · CITY PULSE",color=Color.White,fontSize=9.sp,fontWeight=FontWeight.Bold,letterSpacing=.5.sp)
-                }
-            }
-        }
-
-        Box(Modifier.fillMaxWidth().height(405.dp).clip(RoundedCornerShape(27.dp))) {
-            AsyncImage(model=ImageRequest.Builder(context).data("https://upload.wikimedia.org/wikipedia/commons/thumb/f/ff/Chennai_Central_%28Front_Entrance_at_Night_time%29.jpg/1280px-Chennai_Central_%28Front_Entrance_at_Night_time%29.jpg").crossfade(true).build(),contentDescription="MGR Chennai Central at night",modifier=Modifier.fillMaxSize(),contentScale=androidx.compose.ui.layout.ContentScale.Crop,placeholder=androidx.compose.ui.res.painterResource(R.drawable.echo_news_placeholder),error=androidx.compose.ui.res.painterResource(R.drawable.echo_news_placeholder))
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                listOf(Color(0x12040A12),Color(0x38040A12),Color(0xF0080F19))
-            )))
-            Column(Modifier.fillMaxSize().padding(21.dp),verticalArrangement=Arrangement.SpaceBetween) {
-                Row(verticalAlignment=Alignment.CenterVertically) {
-                    Text(currentDateLabel().uppercase(Locale.ENGLISH),color=Color.White,fontSize=10.sp,fontWeight=FontWeight.Bold,letterSpacing=1.5.sp)
-                    Spacer(Modifier.weight(1f))
-                    Surface(color=Color(0x66202D3D),shape=RoundedCornerShape(30.dp)) {
-                        Text("DAILY BRIEFING",Modifier.padding(horizontal=10.dp,vertical=7.dp),color=Color.White,fontSize=8.sp,fontWeight=FontWeight.Bold,letterSpacing=1.sp)
+    val muted=Color(0xFFB4C2D4)
+    val blue=Color(0xFF66CFFF)
+    val green=Color(0xFF6DE0B5)
+    val photos=listOf(
+        "https://images.unsplash.com/photo-1519501025264-65ba15a82390?w=900&q=88",
+        "https://images.unsplash.com/photo-1477959858617-67f85cf4f1df?w=900&q=88",
+        "https://images.unsplash.com/photo-1449824913935-59a10b8d2000?w=900&q=88",
+        "https://images.unsplash.com/photo-1514565131-fce0801e5785?w=900&q=88",
+        "https://images.unsplash.com/photo-1480714378408-67cf0d13bc1b?w=900&q=88",
+        "https://images.unsplash.com/photo-1511818966892-d7d671e672a2?w=900&q=88",
+        "https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=900&q=88",
+        "https://images.unsplash.com/photo-1518005020951-eccb494ad742?w=900&q=88"
+    )
+    Box(Modifier.fillMaxSize().background(Color(0xFF050B13))) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())
+            .padding(horizontal=16.dp).padding(top=12.dp,bottom=104.dp),
+            verticalArrangement=Arrangement.spacedBy(17.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically) {
+                    Box(Modifier.width(5.dp).height(42.dp).clip(RoundedCornerShape(5.dp)).background(blue))
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text("ECHO",color=Color.White,fontSize=27.sp,fontWeight=FontWeight.Black,letterSpacing=3.sp)
+                        Text("URBAN INTELLIGENCE",color=muted,fontSize=9.sp,fontWeight=FontWeight.Bold,letterSpacing=2.sp)
                     }
                 }
-                Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                    Text("Greetings Tamilazhagan A",color=Color(0xFFFFD5B0),fontSize=15.sp,fontWeight=FontWeight.Bold)
-                    Text("Chennai,\nin perspective.",color=Color.White,fontSize=39.sp,lineHeight=42.sp,fontWeight=FontWeight.ExtraBold,letterSpacing=(-1.1).sp)
-                    Text("Big city energy. Bigger planning questions. Let's decode Chennai.",color=Color(0xFFE0E8F3),fontSize=13.sp,lineHeight=19.sp)
+                IconButton(onClick={refreshDashboard()},enabled=!refreshing) {
+                    if(refreshing) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp,color=blue)
+                    else Icon(Icons.Filled.Refresh,null,tint=Color.White)
+                }
+                Surface(color=Color(0xFF14283A),shape=RoundedCornerShape(28.dp),modifier=Modifier.clickable { onEnter() }) {
+                    Row(Modifier.padding(horizontal=13.dp,vertical=11.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Apps,null,tint=Color.White,modifier=Modifier.size(16.dp))
+                        Spacer(Modifier.width(7.dp)); Text("Topics",color=Color.White,fontSize=12.sp,fontWeight=FontWeight.Bold)
+                    }
+                }
+            }
+
+            Box(Modifier.fillMaxWidth().height(480.dp).clip(RoundedCornerShape(26.dp))) {
+                AsyncImage(model=ImageRequest.Builder(context).data("https://upload.wikimedia.org/wikipedia/commons/thumb/f/ff/Chennai_Central_%28Front_Entrance_at_Night_time%29.jpg/1280px-Chennai_Central_%28Front_Entrance_at_Night_time%29.jpg").crossfade(true).build(),
+                    contentDescription="MGR Chennai Central illuminated at night",modifier=Modifier.fillMaxSize(),
+                    contentScale=androidx.compose.ui.layout.ContentScale.Crop,
+                    placeholder=androidx.compose.ui.res.painterResource(R.drawable.echo_news_placeholder),
+                    error=androidx.compose.ui.res.painterResource(R.drawable.echo_news_placeholder))
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x18030A13),Color(0x4D030A13),Color(0xF2050B13)))))
+                Column(Modifier.fillMaxSize().padding(20.dp),verticalArrangement=Arrangement.SpaceBetween) {
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(temperature,color=Color.White,fontSize=34.sp,fontWeight=FontWeight.ExtraBold)
-                            Text("CURRENT TEMPERATURE",color=Color(0xFFD0DCEC),fontSize=8.sp,fontWeight=FontWeight.Bold,letterSpacing=1.sp)
+                            Text(currentDateLabel().uppercase(Locale.ENGLISH),color=Color.White,fontSize=10.sp,fontWeight=FontWeight.Bold,letterSpacing=1.5.sp)
+                            Spacer(Modifier.height(20.dp))
+                            Text("Greetings",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.SemiBold)
+                            Text("Tamilazhagan A",color=Color(0xFFFFD18E),fontSize=29.sp,fontWeight=FontWeight.ExtraBold)
                         }
-                        Surface(color=blue,shape=RoundedCornerShape(14.dp),modifier=Modifier.height(48.dp).clickable { onEnter() }) {
-                            Row(Modifier.padding(horizontal=17.dp),verticalAlignment=Alignment.CenterVertically) {
-                                Text("OPEN ECHO",color=bg,fontSize=11.sp,fontWeight=FontWeight.ExtraBold,letterSpacing=.8.sp)
-                                Spacer(Modifier.width(9.dp))
-                                Icon(Icons.Filled.ArrowForward,null,tint=bg,modifier=Modifier.size(17.dp))
+                        Surface(color=Color(0xAA101C2B),shape=RoundedCornerShape(30.dp)) {
+                            Row(Modifier.padding(horizontal=11.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically) {
+                                Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(green))
+                                Spacer(Modifier.width(6.dp)); Text("CHENNAI",color=Color.White,fontSize=9.sp,fontWeight=FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                        Text("A city in motion.\nA thousand stories.",color=Color.White,fontSize=36.sp,lineHeight=39.sp,fontWeight=FontWeight.Black)
+                        Text("Big city energy. Bigger planning questions. Let's decode Chennai. ✦",color=Color(0xFFE6EDF7),fontSize=13.sp,lineHeight=19.sp)
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Surface(color=Color(0x77202F42),shape=RoundedCornerShape(30.dp)) {
+                                Row(Modifier.padding(horizontal=11.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.LocationOn,null,tint=blue,modifier=Modifier.size(14.dp))
+                                    Spacer(Modifier.width(5.dp)); Text("Chennai",color=Color.White,fontSize=10.sp)
+                                }
+                            }
+                            Surface(color=Color(0x77202F42),shape=RoundedCornerShape(30.dp)) {
+                                Row(Modifier.padding(horizontal=11.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.NightsStay,null,tint=Color(0xFFFFD18E),modifier=Modifier.size(14.dp))
+                                    Spacer(Modifier.width(5.dp)); Text("City briefing",color=Color.White,fontSize=10.sp)
+                                }
+                            }
+                        }
+                        Surface(color=Color(0xE60C1725),shape=RoundedCornerShape(18.dp)) {
+                            Row(Modifier.fillMaxWidth().padding(13.dp),verticalAlignment=Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(temperature,color=Color.White,fontSize=29.sp,fontWeight=FontWeight.ExtraBold)
+                                    Text("CHENNAI · CURRENT TEMPERATURE",color=muted,fontSize=8.sp,fontWeight=FontWeight.Bold)
+                                }
+                                Button(onClick=onEnter,shape=RoundedCornerShape(13.dp),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFFFD18E),contentColor=Color(0xFF050B13))) {
+                                    Text("ENTER ECHO",fontSize=11.sp,fontWeight=FontWeight.ExtraBold)
+                                    Spacer(Modifier.width(5.dp)); Icon(Icons.Filled.ArrowForward,null,modifier=Modifier.size(16.dp))
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("CITY SNAPSHOT · CHENNAI CENTRAL PHOTO: SAMEER2905 / CC BY-SA 4.0",modifier=Modifier.clickable { runCatching { uriHandler.openUri("https://commons.wikimedia.org/wiki/File:Chennai_Central_(Front_Entrance_at_Night_time).jpg") } },color=blue,fontSize=9.sp,fontWeight=FontWeight.Bold,letterSpacing=1.1.sp)
-                Text("Key indicators · Chennai",color=muted,fontSize=10.sp)
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("THE CITY, RIGHT NOW",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.ExtraBold)
+                    Text("Live conditions · published city indicators",color=muted,fontSize=10.sp)
+                }
+                Text(refreshMessage.ifBlank { "SOURCE DATA" },color=green,fontSize=9.sp,fontWeight=FontWeight.Bold)
             }
-            IconButton(onClick={ refreshDashboard() },enabled=!refreshing) {
-                if(refreshing) CircularProgressIndicator(Modifier.size(19.dp),strokeWidth=2.dp,color=blue)
-                else Icon(Icons.Filled.Refresh,null,tint=blue)
-            }
-        }
-
-        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            CityMetricCard(Modifier.weight(1f),"AIR QUALITY · AQI",aqi,
-                data?.pm25?.let { "PM2.5 · ${formatOne(it)} µg/m³" } ?: "PM2.5 unavailable",Icons.Filled.Air,"https://air-quality-api.open-meteo.com/")
-            CityMetricCard(Modifier.weight(1f),"RESERVOIR STORAGE",storage,
-                if(data?.reservoirFullnessPct!=null) "$fullness of $capacity MCFT" else "Reading unavailable",Icons.Filled.WaterDrop,"https://www.neervazhvu.org/chennai")
-        }
-        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            CityMetricCard(Modifier.weight(1f),"WATER RUNWAY",
-                data?.waterDaysWorstCase?.let { "${formatCompact(it)} days" } ?: "—",
-                "Worst-case · no-rain scenario",Icons.Filled.Cloud,"https://www.neervazhvu.org/chennai")
-            CityMetricCard(Modifier.weight(1f),"RAINFALL · 30 DAYS",
-                data?.rain30DaysMm?.let { "${formatOne(it)} mm" } ?: "—",
-                data?.catchmentRainfallDate?.let { "Catchment reading · $it" } ?: "Neer Vazhvu published data",Icons.Filled.WbSunny,"https://www.neervazhvu.org/chennai")
-        }
-        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            CityMetricCard(Modifier.weight(1f),"HUMIDITY",data?.humidityPct?.let { "$it%" } ?: "—",
-                "Relative humidity",Icons.Filled.Cloud,"https://open-meteo.com/en/docs")
-            CityMetricCard(Modifier.weight(1f),"WIND SPEED",data?.windKmh?.let { "${formatOne(it)} km/h" } ?: "—",
-                data?.rainNowMm?.let { "Precipitation · ${formatOne(it)} mm" } ?: "Current conditions",Icons.Filled.Air,"https://open-meteo.com/en/docs")
-        }
-
-        Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(22.dp)) {
-            Column(Modifier.padding(17.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment=Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("WATER SECURITY",color=Color.White,fontSize=14.sp,fontWeight=FontWeight.Bold,letterSpacing=.8.sp)
-                        Text("Chennai reservoir system · CMWSSB",color=muted,fontSize=10.sp)
+            Card(Modifier.fillMaxWidth().clickable { runCatching { uriHandler.openUri("https://open-meteo.com/en/docs") } },
+                colors=CardDefaults.cardColors(containerColor=Color(0xCC101C2B)),shape=RoundedCornerShape(19.dp)) {
+                Row(Modifier.padding(13.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Text("⛅",fontSize=27.sp)
+                    Column(Modifier.weight(1f).padding(start=9.dp)) {
+                        Text(temperature,color=Color.White,fontSize=23.sp,fontWeight=FontWeight.ExtraBold)
+                        Text("Feels like ${data?.feelsLikeC?.let { "${it.toInt()}°" } ?: "—"}",color=muted,fontSize=10.sp)
                     }
-                    Text(fullness,color=blue,fontSize=19.sp,fontWeight=FontWeight.Bold)
+                    WeatherMini("💧",data?.humidityPct?.let { "${it}%" } ?: "—","Humidity")
+                    WeatherMini("≋",data?.windKmh?.let { "${formatOne(it)} km/h" } ?: "—","Wind")
+                    WeatherMini("AQI",aqi,"Air")
                 }
-                val pct=(data?.reservoirFullnessPct ?: 0.0).coerceIn(0.0,100.0).toFloat()
-                LinearProgressIndicator(progress={pct/100f},modifier=Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(9.dp)),
-                    color=blue,trackColor=Color(0xFF29394B))
-                Row(verticalAlignment=Alignment.Bottom) {
-                    Text(storage,color=Color.White,fontSize=27.sp,fontWeight=FontWeight.ExtraBold)
-                    Spacer(Modifier.width(6.dp))
-                    Text("MCFT stored",color=muted,fontSize=10.sp,modifier=Modifier.padding(bottom=5.dp))
-                    Spacer(Modifier.weight(1f))
-                    Text("Capacity $capacity MCFT",color=muted,fontSize=9.sp)
+            }
+
+            Row(horizontalArrangement=Arrangement.spacedBy(11.dp)) {
+                PhotoDataCard(Modifier.weight(1f),context,photos[2],"RESERVOIR STORAGE","${storage} MCFT","${fullness} of ${capacity} MCFT","https://www.neervazhvu.org/chennai",blue,uriHandler)
+                PhotoDataCard(Modifier.weight(1f),context,photos[3],"WATER RUNWAY",data?.waterDaysWorstCase?.let { "${formatCompact(it)} days" } ?: "—","Worst-case · no-rain scenario","https://www.neervazhvu.org/chennai",green,uriHandler)
+            }
+
+            Card(Modifier.fillMaxWidth().clickable { runCatching { uriHandler.openUri("https://www.neervazhvu.org/chennai") } },
+                colors=CardDefaults.cardColors(containerColor=Color(0xCC101C2B)),shape=RoundedCornerShape(20.dp)) {
+                Box {
+                    AsyncImage(model=ImageRequest.Builder(context).data(photos[3]).crossfade(true).build(),contentDescription="Rain over Chennai catchment",
+                        modifier=Modifier.fillMaxWidth().height(174.dp),contentScale=androidx.compose.ui.layout.ContentScale.Crop)
+                    Box(Modifier.fillMaxWidth().height(174.dp).background(Brush.horizontalGradient(listOf(Color(0xF205101C),Color(0xB805101C),Color(0x5005101C)))))
+                    Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Text("CATCHMENT RAINFALL",color=Color.White,fontSize=13.sp,fontWeight=FontWeight.ExtraBold,modifier=Modifier.weight(1f))
+                            Text("30-DAY DEVIATION",color=blue,fontSize=8.sp,fontWeight=FontWeight.Bold)
+                        }
+                        val rows=data?.catchmentRainfall.orEmpty()
+                        if(rows.isEmpty()) Text("No published rainfall reading available",color=Color(0xFFFFC58E),fontSize=12.sp,fontWeight=FontWeight.SemiBold)
+                        else rows.take(4).chunked(2).forEach { pair ->
+                            Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                                pair.forEach { rain ->
+                                    Column(Modifier.weight(1f)) {
+                                        Text(rain.name,color=Color(0xFFDCE7F5),fontSize=9.sp)
+                                        Text(rain.anomalyPct?.let { "${if(it>0) "+" else ""}${formatOne(it)}%" } ?: rain.status ?: "—",
+                                            color=if((rain.anomalyPct ?: 0.0)<0) Color(0xFFFFA1A1) else green,fontSize=17.sp,fontWeight=FontWeight.ExtraBold)
+                                    }
+                                }
+                            }
+                        }
+                        Text("Source: Neer Vazhvu · ${data?.catchmentRainfallDate ?: "date unavailable"}",color=muted,fontSize=9.sp)
+                    }
                 }
-                HorizontalDivider(color=Color(0xFF2B3B4E))
-                val reservoirs=data?.reservoirs.orEmpty()
-                listOf("Chembarambakkam","Red Hills (Puzhal)","Poondi","Veeranam","Kannankottai","Cholavaram").forEach { name ->
-                    val item=reservoirs.firstOrNull { it.name.equals(name,true) }
+            }
+
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text("CITY PULSE",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.ExtraBold,modifier=Modifier.weight(1f))
+                Text("Daily & live indicators",color=muted,fontSize=10.sp)
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                PhotoPulseCard(context,photos[1],"METRO\nRIDERSHIP","Rail & transit","https://chennaimetrorail.org/")
+                PhotoPulseCard(context,photos[4],"AIR\nQUALITY","PM2.5 · ${aqi} AQI","https://air-quality-api.open-meteo.com/")
+                PhotoPulseCard(context,photos[5],"CITY\nCRIME","Official statistics","https://eservices.tnpolice.gov.in/")
+                PhotoPulseCard(context,photos[6],"WATER\nSTATUS","Reservoir dashboard","https://www.neervazhvu.org/chennai")
+                PhotoPulseCard(context,photos[7],"RAINFALL\nUPDATE","Catchment data","https://www.neervazhvu.org/chennai")
+            }
+
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("WATER SECURITY",color=Color.White,fontSize=14.sp,fontWeight=FontWeight.ExtraBold)
+                    Text("Chennai reservoir system · CMWSSB",color=muted,fontSize=10.sp)
+                }
+                Text(fullness,color=blue,fontSize=18.sp,fontWeight=FontWeight.Bold)
+            }
+            Card(Modifier.fillMaxWidth().clickable { runCatching { uriHandler.openUri("https://www.neervazhvu.org/chennai") } },
+                colors=CardDefaults.cardColors(containerColor=Color(0xCC101C2B)),shape=RoundedCornerShape(18.dp)) {
+                Column(Modifier.padding(15.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
                     Row(verticalAlignment=Alignment.CenterVertically) {
-                        Text(name,color=Color(0xFFE5ECF7),fontSize=11.sp,modifier=Modifier.weight(1f))
-                        Text(item?.storageMcft?.let { "${formatCompact(it)} MCFT" } ?: "—",
-                            color=if(item?.storageMcft==null) muted else Color.White,fontSize=11.sp,fontWeight=FontWeight.SemiBold)
+                        Text("${storage} MCFT stored",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.ExtraBold,modifier=Modifier.weight(1f))
+                        Text("of ${capacity} MCFT",color=muted,fontSize=10.sp)
                     }
+                    val pct=(data?.reservoirFullnessPct ?: 0.0).coerceIn(0.0,100.0).toFloat()
+                    LinearProgressIndicator(progress={pct/100f},modifier=Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(9.dp)),color=blue,trackColor=Color(0xFF29394B))
+                    Text("Reservoir data date · ${data?.reservoirDataDate ?: "unavailable"}",color=muted,fontSize=9.sp)
                 }
-                Text("Reading date: ${data?.reservoirDataDate ?: "unavailable"}",color=muted,fontSize=9.sp)
             }
+            Text("Developed by Tamilazhagan A",Modifier.fillMaxWidth(),color=muted,fontSize=10.sp,textAlign=TextAlign.Center)
         }
 
-        Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(22.dp)) {
-            Column(Modifier.padding(17.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment=Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("CATCHMENT RAINFALL",color=Color.White,fontSize=14.sp,fontWeight=FontWeight.Bold,letterSpacing=.7.sp)
-                        Text("30-day deviation from seasonal normal",color=muted,fontSize=10.sp)
-                    }
-                    Icon(Icons.Filled.Cloud,null,tint=blue,modifier=Modifier.size(21.dp))
-                }
-                val rainRows=data?.catchmentRainfall.orEmpty()
-                if(rainRows.isEmpty()) {
-                    Text("No published rainfall reading available",color=Color(0xFFFFC58E),fontSize=13.sp,fontWeight=FontWeight.SemiBold)
-                    Text("The dashboard will retain the last successful source reading and retry on refresh.",color=muted,fontSize=10.sp,lineHeight=15.sp)
-                } else rainRows.forEach { rain ->
-                    Row(verticalAlignment=Alignment.CenterVertically) {
-                        Text(rain.name,color=Color(0xFFE5ECF7),fontSize=11.sp,modifier=Modifier.weight(1f))
-                        Text(listOfNotNull(rain.status?.replaceFirstChar { it.uppercase() },
-                            rain.anomalyPct?.let { "${if(it>0) "+" else "−"}${formatOne(kotlin.math.abs(it))}%" }).joinToString(" · ").ifBlank { "—" },
-                            color=when { rain.anomalyPct==null -> muted; rain.anomalyPct<0 -> Color(0xFFFFA6A6); else -> green },
-                            fontSize=11.sp,fontWeight=FontWeight.Bold)
-                    }
-                }
-                HorizontalDivider(color=Color(0xFF2B3B4E))
-                Row(verticalAlignment=Alignment.CenterVertically) {
-                    Text("Current precipitation",color=muted,fontSize=11.sp,modifier=Modifier.weight(1f))
-                    Text(data?.rainNowMm?.let { "${formatOne(it)} mm" } ?: "—",color=Color.White,fontSize=12.sp,fontWeight=FontWeight.Bold)
-                }
-                Text("Source: Neer Vazhvu · ${data?.catchmentRainfallDate ?: "date unavailable"}",color=muted,fontSize=9.sp)
+        Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal=14.dp,vertical=8.dp),
+            color=Color(0xF20B1420),shape=RoundedCornerShape(23.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Color(0x443D536B)),shadowElevation=10.dp) {
+            Row(Modifier.fillMaxWidth().padding(vertical=9.dp),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically) {
+                BottomNavItem(Icons.Filled.Home,"Discover",true,onEnter)
+                BottomNavItem(Icons.Filled.BookmarkBorder,"Saved",false,onEnter)
+                BottomNavItem(Icons.Filled.History,"History",false,onEnter)
+                BottomNavItem(Icons.Filled.Settings,"Settings",false,onEnter)
             }
         }
+    }
+}
 
-        Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF102638)),shape=RoundedCornerShape(18.dp)) {
-            Column(Modifier.padding(15.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                Text("DATA PROVENANCE",color=blue,fontSize=10.sp,fontWeight=FontWeight.Bold,letterSpacing=1.sp)
-                Text("Weather and air quality are model-derived estimates. Reservoir and catchment figures are published source data; water runway is a no-rain scenario, not a guarantee.",color=Color(0xFFC2D0E2),fontSize=10.sp,lineHeight=15.sp)
-                Text(data?.checkedAt?.takeIf { it>0L }?.let { "Last checked · ${formatDashboardTimestamp(it)}" } ?: "Waiting for first data refresh",
-                    color=Color(0xFFDCE7F5),fontSize=10.sp,fontWeight=FontWeight.Medium)
-                if(refreshMessage.isNotBlank()) Text(refreshMessage,color=blue,fontSize=10.sp)
-                data?.sourceErrors?.takeIf { it.isNotEmpty() }?.forEach { Text(it,color=Color(0xFFFFC58E),fontSize=9.sp,lineHeight=13.sp) }
+@Composable
+private fun WeatherMini(icon:String,value:String,label:String) {
+    Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.padding(horizontal=5.dp)) {
+        Text(icon,color=Color(0xFFB9D2FF),fontSize=15.sp,fontWeight=FontWeight.Bold)
+        Text(value,color=Color.White,fontSize=11.sp,fontWeight=FontWeight.Bold)
+        Text(label,color=Color(0xFF9FB0C5),fontSize=8.sp)
+    }
+}
+
+@Composable
+private fun PhotoDataCard(modifier:Modifier,context:android.content.Context,imageUrl:String,title:String,value:String,detail:String,source:String,accent:Color,uriHandler:androidx.compose.ui.platform.UriHandler) {
+    Card(modifier.clickable { runCatching { uriHandler.openUri(source) } },colors=CardDefaults.cardColors(containerColor=Color(0xFF101C2B)),shape=RoundedCornerShape(18.dp)) {
+        Box {
+            AsyncImage(model=ImageRequest.Builder(context).data(imageUrl).crossfade(true).build(),contentDescription=title,modifier=Modifier.fillMaxWidth().height(170.dp),contentScale=androidx.compose.ui.layout.ContentScale.Crop)
+            Box(Modifier.fillMaxWidth().height(170.dp).background(Brush.verticalGradient(listOf(Color(0x33030A13),Color(0xF0050B13)))))
+            Column(Modifier.fillMaxWidth().height(170.dp).padding(13.dp),verticalArrangement=Arrangement.Bottom) {
+                Text(title,color=Color.White,fontSize=9.sp,fontWeight=FontWeight.Bold,letterSpacing=.7.sp)
+                Text(value,color=Color.White,fontSize=21.sp,fontWeight=FontWeight.ExtraBold,maxLines=1)
+                Text(detail,color=Color(0xFFD1DCEB),fontSize=9.sp,maxLines=2)
+                Spacer(Modifier.height(7.dp))
+                Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(4.dp)).background(accent.copy(alpha=.7f)))
             }
         }
+    }
+}
 
-        Button(onClick=onEnter,modifier=Modifier.fillMaxWidth().height(56.dp),shape=RoundedCornerShape(16.dp),
-            colors=ButtonDefaults.buttonColors(containerColor=blue,contentColor=bg)) {
-            Text("ENTER ECHO",fontWeight=FontWeight.ExtraBold,letterSpacing=1.2.sp)
-            Spacer(Modifier.width(9.dp)); Icon(Icons.Filled.ArrowForward,null)
+@Composable
+private fun PhotoPulseCard(context:android.content.Context,imageUrl:String,title:String,detail:String,source:String) {
+    val uriHandler=LocalUriHandler.current
+    Card(Modifier.width(132.dp).height(160.dp).clickable { runCatching { uriHandler.openUri(source) } },
+        colors=CardDefaults.cardColors(containerColor=Color(0xFF101C2B)),shape=RoundedCornerShape(17.dp)) {
+        Box {
+            AsyncImage(model=ImageRequest.Builder(context).data(imageUrl).crossfade(true).build(),contentDescription=title,modifier=Modifier.fillMaxSize(),contentScale=androidx.compose.ui.layout.ContentScale.Crop)
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x33030A13),Color(0xF0050B13)))))
+            Column(Modifier.fillMaxSize().padding(12.dp),verticalArrangement=Arrangement.Bottom) {
+                Text(title,color=Color.White,fontSize=13.sp,lineHeight=15.sp,fontWeight=FontWeight.ExtraBold)
+                Spacer(Modifier.height(5.dp)); Text(detail,color=Color(0xFFD0DCEC),fontSize=9.sp)
+                Text("↗",color=Color(0xFFB9D2FF),fontSize=17.sp,fontWeight=FontWeight.Bold,textAlign=TextAlign.End,modifier=Modifier.fillMaxWidth())
+            }
         }
-        Text("Developed by Tamilazhagan A",modifier=Modifier.fillMaxWidth(),textAlign=TextAlign.Center,
-            color=muted,fontSize=10.sp,letterSpacing=.3.sp)
-        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun BottomNavItem(icon:ImageVector,label:String,selected:Boolean,onClick:()->Unit) {
+    Column(Modifier.width(72.dp).clip(RoundedCornerShape(14.dp)).clickable { onClick() }.padding(vertical=5.dp),
+        horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)) {
+        Icon(icon,null,tint=if(selected) Color(0xFF66CFFF) else Color(0xFFB8C7D8),modifier=Modifier.size(23.dp))
+        Text(label,color=if(selected) Color(0xFF66CFFF) else Color(0xFFD6DFEA),fontSize=9.sp,fontWeight=if(selected) FontWeight.Bold else FontWeight.Medium)
     }
 }
 
