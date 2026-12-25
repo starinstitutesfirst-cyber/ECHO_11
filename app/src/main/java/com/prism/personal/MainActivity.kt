@@ -451,7 +451,27 @@ private fun EchoApp() {
                             onDiscover = { tab = "Discover" },
                             onHistory = { tab = "History" },
                             onSaved = { tab = "Saved" },
-                            onSettings = { tab = "Settings" }
+                            onSettings = { tab = "Settings" },
+                            onImageLoadError = { failedUrl ->
+                                scope.launch {
+                                    val replacement = NewsRepository.resolveImageForStory(
+                                        context,
+                                        current,
+                                        forceRefresh = true,
+                                        rejectedImageUrl = failedUrl
+                                    )
+                                    if (!replacement.isNullOrBlank() && replacement != failedUrl) {
+                                        val storyId = current.feedId()
+                                        val updatedStories = stories.map { item ->
+                                            if (item.feedId() == storyId) item.copy(image = replacement) else item
+                                        }
+                                        stories = updatedStories
+                                        withContext(Dispatchers.IO) {
+                                            NewsRepository.saveCache(context, updatedStories)
+                                        }
+                                    }
+                                }
+                            }
                         )
                     } else {
                         EmptyView(loading || refreshing, message, { refresh() }, { tab = "Settings" })
@@ -487,10 +507,12 @@ private fun DiscoverView(
     onDiscover: () -> Unit,
     onHistory: () -> Unit,
     onSaved: () -> Unit,
-    onSettings: () -> Unit
+    onSettings: () -> Unit,
+    onImageLoadError: (String) -> Unit
 ) {
     var dx by remember(story.feedId()) { mutableFloatStateOf(0f) }
     var dy by remember(story.feedId()) { mutableFloatStateOf(0f) }
+    var imageRetryCount by remember(story.feedId()) { mutableIntStateOf(0) }
     val context = LocalContext.current
     val headlineShadow = TextStyle(
         shadow = Shadow(
@@ -537,20 +559,20 @@ private fun DiscoverView(
         }
     ) {
         if (!story.image.isNullOrBlank()) {
-            SubcomposeAsyncImage(
+            AsyncImage(
                 model = request,
                 contentDescription = "Editorial image for ${story.title}",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
-                loading = {
-                    Image(painterResource(R.drawable.echo_news_placeholder), "ECHO image placeholder",
-                        Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                },
-                error = {
-                    Image(painterResource(R.drawable.echo_news_placeholder), "ECHO image placeholder",
-                        Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                },
-                success = { SubcomposeAsyncImageContent() }
+                placeholder = painterResource(R.drawable.echo_news_placeholder),
+                error = painterResource(R.drawable.echo_news_placeholder),
+                fallback = painterResource(R.drawable.echo_news_placeholder),
+                onError = {
+                    if (imageRetryCount < 3) {
+                        imageRetryCount += 1
+                        onImageLoadError(story.image.orEmpty())
+                    }
+                }
             )
         } else {
             Image(painterResource(R.drawable.echo_news_placeholder), "ECHO image placeholder",
