@@ -313,6 +313,7 @@ private fun EchoApp() {
 
     val currentKey = sequence.getOrNull(cursor)
     val current = stories.firstOrNull { it.feedId() == currentKey && it.category.equals(selectedTopic, true) }
+        ?: history.firstOrNull { it.category.equals(selectedTopic, true) }
     LaunchedEffect(current?.feedId(), tab) { if (tab == "Discover" && current != null) markCurrentViewed(current) }
     LaunchedEffect(current?.feedId(), current?.image, current?.teaser, tab) {
         val visibleStory = current
@@ -556,18 +557,20 @@ private fun EchoApp() {
                     } else {
                         EmptyView(loading || refreshing, message, { refresh() }, { tab = "Settings" })
                     }
-                    if (showTopics) TopicDialog(topics, selectedTopic, { selectTopic(it) }, { showTopics = false }, { showTopics = false; tab = "Settings" })
+                    if (showTopics) TopicDialog(topics.filter { topic -> stories.any { it.isFreshForUi() && it.category.equals(topic, true) } }, selectedTopic, { selectTopic(it) }, { showTopics = false })
                 }
                     }
                 }
                 Surface(
-                    color = Color(0xF20B1421),
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 13.dp, vertical = 10.dp),
+                    color = Color(0x99304054),
                     contentColor = Color.White,
-                    shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
-                    tonalElevation = 8.dp
+                    shape = RoundedCornerShape(25.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x668FAAC8)),
+                    shadowElevation = 18.dp
                 ) {
                     Row(
-                        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 7.dp, vertical = 7.dp),
+                        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 7.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceAround,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -864,7 +867,7 @@ private fun EditorialNavItem(label: String, icon: ImageVector, selected: Boolean
 }
 
 @Composable
-private fun TopicDialog(topics: List<String>, selected: String, onSelect: (String) -> Unit, onDismiss: () -> Unit, onManage: () -> Unit) {
+private fun TopicDialog(topics: List<String>, selected: String, onSelect: (String) -> Unit, onDismiss: () -> Unit) {
     AlertDialog(onDismissRequest = onDismiss, containerColor = Color(0xFF172233),
         title = { Text("Topics", color = Color.White, fontWeight = FontWeight.Bold) },
         text = {
@@ -878,7 +881,7 @@ private fun TopicDialog(topics: List<String>, selected: String, onSelect: (Strin
                     }
                 }
             }
-        }, confirmButton = { TextButton(onClick = onManage) { Text("Manage topics", color = Blue) } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Close", color = Muted) } })
+        }, confirmButton = { TextButton(onClick = onDismiss) { Text("Done", color = Blue) } })
 }
 
 @Composable
