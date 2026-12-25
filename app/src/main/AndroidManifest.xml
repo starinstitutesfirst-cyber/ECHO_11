@@ -4,7 +4,7 @@
     <application
         android:name=".EchoApplication"
         android:allowBackup="true"
-        android:label="ECHO"
+        android:label="Echo_News"
         android:icon="@drawable/ic_echo"
         android:theme="@style/Theme.ECHO"
         android:usesCleartextTraffic="false">
