@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
+import coil.compose.SubcomposeAsyncImageContent
 import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -135,18 +137,19 @@ private fun ChennaiHomeScreen(onEnter:()->Unit) {
             }
 
             Box(Modifier.fillMaxWidth().height(480.dp).clip(RoundedCornerShape(26.dp))) {
-                AsyncImage(model=ImageRequest.Builder(context).data("https://upload.wikimedia.org/wikipedia/commons/thumb/f/ff/Chennai_Central_%28Front_Entrance_at_Night_time%29.jpg/1280px-Chennai_Central_%28Front_Entrance_at_Night_time%29.jpg").crossfade(true).build(),
+                SubcomposeAsyncImage(model=ImageRequest.Builder(context).data("https://upload.wikimedia.org/wikipedia/commons/thumb/f/ff/Chennai_Central_%28Front_Entrance_at_Night_time%29.jpg/1280px-Chennai_Central_%28Front_Entrance_at_Night_time%29.jpg").crossfade(true).build(),
                     contentDescription="MGR Chennai Central illuminated at night",modifier=Modifier.fillMaxSize(),
                     contentScale=androidx.compose.ui.layout.ContentScale.Crop,
-                    placeholder=androidx.compose.ui.res.painterResource(R.drawable.echo_news_placeholder),
-                    error=androidx.compose.ui.res.painterResource(R.drawable.echo_news_placeholder))
+                    loading={ EchoFallbackImage("welcome-chennai-central",Modifier.fillMaxSize(),fixedTileIndex=0) },
+                    error={ EchoFallbackImage("welcome-chennai-central",Modifier.fillMaxSize(),fixedTileIndex=0) },
+                    success={ SubcomposeAsyncImageContent() })
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x18030A13),Color(0x4D030A13),Color(0xF2050B13)))))
                 Column(Modifier.fillMaxSize().padding(20.dp),verticalArrangement=Arrangement.SpaceBetween) {
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(currentDateLabel().uppercase(Locale.ENGLISH),color=Color.White,fontSize=10.sp,fontWeight=FontWeight.Bold,letterSpacing=1.5.sp)
                             Spacer(Modifier.height(20.dp))
-                            Text("Greetings",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.SemiBold)
+                            Text(chennaiGreeting(),color=Color.White,fontSize=17.sp,fontWeight=FontWeight.SemiBold)
                             Text("Tamilazhagan A",color=Color(0xFFFFD18E),fontSize=29.sp,fontWeight=FontWeight.ExtraBold)
                         }
                         Surface(color=Color(0xAA101C2B),shape=RoundedCornerShape(30.dp)) {
@@ -376,10 +379,10 @@ private fun CityMetricCard(modifier:Modifier,label:String,value:String,detail:St
 private fun chennaiGreeting(): String {
     val hour = java.util.Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata")).get(java.util.Calendar.HOUR_OF_DAY)
     return when (hour) {
-        in 5..11 -> "Good morning, Chennai explorer ☀️"
-        in 12..16 -> "Good afternoon, city watcher 🌤️"
-        in 17..20 -> "Good evening, Chennai insider 🌆"
-        else -> "Still curious about the city? 🌙"
+        in 5..11 -> "Good morning, early bird ☀️"
+        in 12..16 -> "Good afternoon, city explorer 🌤️"
+        in 17..20 -> "Good evening, you night owl 🌙"
+        else -> "Still awake, you night owl? 🌙"
     }
 }
 private fun formatOne(value:Double)=String.format(Locale.US,"%.1f",value)
